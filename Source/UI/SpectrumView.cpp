@@ -485,6 +485,100 @@ void SpectrumView::mouseDown (const juce::MouseEvent& e)
     // Clic en el foco de clip (o en el medidor) para apagarlo
     if (clipArea.expanded (2.0f).contains (e.position) || meterArea.contains (e.position))
         audioProcessor.getLevelMeter().resetClip();
+
+    // Escuchar: clic sostenido en una zona de Guide, o Ctrl + clic en la grafica
+    if (guideOn && guideArea.contains (e.position) && zoneAt (e.position.x) >= 0)
+        zoneListen = ZoneListen::guide;
+    else if (plotArea.contains (e.position) && e.mods.isCommandDown())
+        zoneListen = ZoneListen::cursor;
+    else
+        return;
+    updateZoneListen (e.position);
+}
+
+void SpectrumView::mouseUp (const juce::MouseEvent&)
+{
+    if (zoneListen != ZoneListen::none)
+    {
+        zoneListen = ZoneListen::none;
+        audioProcessor.stopZoneListen();
+    }
+}
+
+void SpectrumView::updateZoneListen (juce::Point<float> p)
+{
+    const auto plot = plotArea;
+    const float x  = juce::jlimit (plot.getX(), plot.getRight(), p.x);
+    const float t  = (x - plot.getX()) / plot.getWidth();
+    float hz = 20.0f * std::pow (1000.0f, t);
+
+    if (zoneListen == ZoneListen::guide)
+    {
+        // Al arrastrar por la tira se pasa de una zona a otra
+        const int z = zoneAt (x);
+        if (z < 0) return;
+        const auto& zone = GuideZones::instruments[currentInstrument()].zones[z];
+        zoneListenName = zone.name;
+        audioProcessor.startZoneListen (zone.lo, zone.hi);
+        return;
+    }
+
+    // Ctrl + clic: en Barras, la banda de esa barra; en Curve, 1/3 de octava
+    // alrededor del cursor (o del pico mas cercano, como la lectura)
+    const bool showBars = audioProcessor.apvts.getRawParameterValue ("style")->load() < 0.5f;
+    if (showBars)
+    {
+        const int band = juce::jlimit (0, numBars - 1, (int) (t * (float) numBars));
+        zoneListenName = "Band";
+        audioProcessor.startZoneListen (audioProcessor.getBandFrequency (band), audioProcessor.getBandFrequency (band + 1));
+        return;
+    }
+    if (! juce::ModifierKeys::getCurrentModifiersRealtime().isShiftDown())
+    {
+        const int n = frozen ? frozenPeakCount : audioProcessor.getPeaks (peakBuf);
+        const auto& peaks = frozen ? frozenPeaks : peakBuf;
+        float best = 1.0f / 3.0f;
+        for (int i = 0; i < n; ++i)
+        {
+            const float d = std::abs (std::log2 (peaks[(size_t) i].hz / hz));
+            if (d < best && peaks[(size_t) i].db > minDb) { best = d; hz = peaks[(size_t) i].hz; }
+        }
+    }
+    zoneListenName = "Cursor";
+    audioProcessor.startZoneListen (hz / std::exp2 (1.0f / 6.0f), hz * std::exp2 (1.0f / 6.0f));
+}
+
+void SpectrumView::drawZoneListen (juce::Graphics& g)
+{
+    if (! audioProcessor.isZoneListening())
+        return;
+    const auto plot = plotArea;
+    const float lo = audioProcessor.getZoneLo(), hi = audioProcessor.getZoneHi();
+    auto xFor = [&] (float hzv) { return plot.getX() + juce::jlimit (0.0f, 1.0f, std::log (hzv / 20.0f) / std::log (1000.0f)) * plot.getWidth(); };
+    const float x0 = xFor (lo), x1 = xFor (hi);
+
+    // Lo que queda fuera se oscurece; la franja que suena queda marcada
+    g.setColour (Palette::background.withAlpha (0.55f));
+    g.fillRect (juce::Rectangle<float>::leftTopRightBottom (plot.getX(), plot.getY(), x0, plot.getBottom()));
+    g.fillRect (juce::Rectangle<float>::leftTopRightBottom (x1, plot.getY(), plot.getRight(), plot.getBottom()));
+    g.setColour (Palette::warn.withAlpha (0.8f));
+    g.drawVerticalLine ((int) x0, plot.getY(), plot.getBottom());
+    g.drawVerticalLine ((int) x1, plot.getY(), plot.getBottom());
+
+    auto fmt = [] (float f) { return f < 1000.0f ? juce::String (juce::roundToInt (f)) + " Hz" : juce::String (f / 1000.0f, f < 10000.0f ? 1 : 0) + " kHz"; };
+    const juce::String what = zoneListenName.isNotEmpty() && zoneListenName != "Band" && zoneListenName != "Cursor" ? zoneListenName + "  " : juce::String();
+    const juce::String label = "LISTENING  " + what + fmt (lo) + " - " + fmt (hi);
+    const float k = Palette::big (1.0f, 1.35f);
+    g.setFont (juce::FontOptions (12.5f * k, juce::Font::bold).withKerningFactor (0.06f));
+    const float w = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), label) + 20.0f;
+    // Abajo de la grafica: arriba estan el cuadro de Guide y el de la lectura
+    auto box = juce::Rectangle<float> (w, 22.0f * k).withCentre ({ juce::jlimit (plot.getX() + w * 0.5f, plot.getRight() - w * 0.5f, (x0 + x1) * 0.5f), plot.getBottom() - 46.0f * k });
+    g.setColour (Palette::panel.withAlpha (0.95f));
+    g.fillRoundedRectangle (box, 4.0f);
+    g.setColour (Palette::warn);
+    g.drawRoundedRectangle (box, 4.0f, 1.2f);
+    g.drawText (label, box, juce::Justification::centred);
+    g.setFont (juce::FontOptions (11.0f));
 }
 
 void SpectrumView::mouseDoubleClick (const juce::MouseEvent& e)
@@ -503,7 +597,12 @@ void SpectrumView::mouseMove (const juce::MouseEvent& e)
     else                                            guideHoverPos.reset();
 }
 
-void SpectrumView::mouseDrag (const juce::MouseEvent& e) { mouseMove (e); }
+void SpectrumView::mouseDrag (const juce::MouseEvent& e)
+{
+    mouseMove (e);
+    if (zoneListen != ZoneListen::none)
+        updateZoneListen (e.position);
+}
 void SpectrumView::mouseExit (const juce::MouseEvent&)   { hoverPos.reset(); guideHoverPos.reset(); }
 
 void SpectrumView::paint (juce::Graphics& g)
@@ -742,7 +841,11 @@ void SpectrumView::paint (juce::Graphics& g)
     if (guideOn)
         drawGuideStrip (g, tilt, refDb, showBars);
 
-    drawHover (g, tilt, refDb, showBars, showSide, barWidth, barGap);
+    drawZoneListen (g);
+    // Mientras se escucha una zona, la lectura del mouse se esconde (estorbaba
+    // con el aviso; la franja ya dice que suena)
+    if (! audioProcessor.isZoneListening())
+        drawHover (g, tilt, refDb, showBars, showSide, barWidth, barGap);
 
     if (guideOn)
         drawGuideInfo (g, tilt, refDb, showBars);

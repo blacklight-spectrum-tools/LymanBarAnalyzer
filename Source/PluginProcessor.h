@@ -82,6 +82,15 @@ public:
         return n;
     }
 
+    // Escuchar una zona (clic en una zona de Guide, o Ctrl + clic en la
+    // grafica): solo suena esa franja mientras se mantiene el clic. No es un
+    // parametro: no se guarda, no se automatiza y nunca suena al exportar.
+    void startZoneListen (float loHz, float hiHz) { zoneLo.store (loHz); zoneHi.store (hiHz); zoneOn.store (true); }
+    void stopZoneListen()                         { zoneOn.store (false); }
+    bool isZoneListening() const                  { return zoneOn.load() || zoneSounding.load(); }
+    float getZoneLo() const                       { return zoneLo.load(); }
+    float getZoneHi() const                       { return zoneHi.load(); }
+
     PhaseAnalyzer& getPhaseAnalyzer() noexcept { return phaseAnalyzer; }
     LevelMeter&    getLevelMeter() noexcept    { return levelMeter; }
     StereoAnalyzer& getStereoAnalyzer() noexcept { return stereoAnalyzer; }
@@ -158,6 +167,26 @@ private:
     int curveWrite = 0;
 
     float listenGain = 0.0f, listenStep = 0.001f;
+
+    // Escucha de zona: pasa altos + pasa bajos de 4o orden (dos biquads cada uno)
+    struct Biquad
+    {
+        float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+        float z1[2] {}, z2[2] {};
+        float process (float x, int ch) noexcept
+        {
+            const float y = b0 * x + z1[ch];
+            z1[ch] = b1 * x - a1 * y + z2[ch];
+            z2[ch] = b2 * x - a2 * y;
+            return y;
+        }
+        void reset() noexcept { z1[0] = z1[1] = z2[0] = z2[1] = 0.0f; }
+    };
+    void designZoneFilters (float lo, float hi);
+    std::atomic<float> zoneLo { 20.0f }, zoneHi { 20000.0f };
+    std::atomic<bool>  zoneOn { false }, zoneSounding { false };
+    float zoneGain = 0.0f, zoneCurLo = -1.0f, zoneCurHi = -1.0f;
+    std::array<Biquad, 4> zoneFilters;   // HP, HP, LP, LP
     bool  listenSide = false;           // modo que esta sonando (cambia sin clic)
     std::array<int, numCurvePoints>    curveLoBin {}, curveHiBin {};   // ventana de cada punto
     std::array<double, numCurvePoints> curvePos {};                    // posicion exacta (en divisiones)

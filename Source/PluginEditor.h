@@ -37,6 +37,7 @@ private:
     // Escucha Mono / Side (mantener presionado). Unico control que toca el audio.
     ListenButton listenButton;
     bool listenShown = false;
+    bool zoneShown = false;     // escuchando una zona (Guide / Ctrl + clic)
 
     SpectrumView spectrumView;
     PhaseView    phaseView;

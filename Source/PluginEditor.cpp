@@ -108,9 +108,10 @@ void BarSpectrumAnalyzerAudioProcessorEditor::timerCallback()
 
     // Boton de escucha (puede prenderlo un pad MIDI) y su aviso grande
     listenButton.refresh();
-    if (listenButton.isOn() != listenShown)
+    if (listenButton.isOn() != listenShown || audioProcessor.isZoneListening() != zoneShown)
     {
         listenShown = listenButton.isOn();
+        zoneShown   = audioProcessor.isZoneListening();
         repaint();
     }
 
@@ -181,10 +182,10 @@ void BarSpectrumAnalyzerAudioProcessorEditor::paint (juce::Graphics& g)
     // (misma tipografia, en amarillo): no tapa nada de la grafica.
     if (! compactLogo)
     {
-        const bool listening = listenShown;
+        const bool listening = listenShown || zoneShown;
         g.setColour (listening ? Palette::warn : Palette::text);
         g.setFont (juce::FontOptions (14.0f, juce::Font::bold).withKerningFactor (0.14f));
-        g.drawText (listening ? (listenButton.isSideMode() ? "SIDE ONLY" : "MONO CHECK") : "BLACKLIGHT",
+        g.drawText (listening ? (zoneShown ? "ZONE SOLO" : listenButton.isSideMode() ? "SIDE ONLY" : "MONO CHECK") : "BLACKLIGHT",
                     text.removeFromTop (17.0f), juce::Justification::bottomLeft);
 
         g.setColour (listening ? Palette::warn.withAlpha (0.8f) : Palette::textDim);

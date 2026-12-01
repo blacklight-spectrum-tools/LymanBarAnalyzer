@@ -156,6 +156,8 @@ void BarSpectrumAnalyzerAudioProcessor::prepareToPlay (double sampleRate, int)
 
     // Fundido de ~15 ms al prender/apagar la escucha (sin clics)
     listenGain = 0.0f;
+    zoneGain = 0.0f; zoneCurLo = zoneCurHi = -1.0f;
+    for (auto& f : zoneFilters) f.reset();
     listenStep = (float) (1.0 / (0.015 * sampleRate));
 }
 
@@ -555,6 +557,69 @@ void BarSpectrumAnalyzerAudioProcessor::processBlock (juce::AudioBuffer<float>& 
             r[s] += listenGain * (mono - r[s]);
         }
     }
+
+    // Escucha de zona (momentanea, nunca al exportar). Va despues de Mono/Side:
+    // se puede oir, por ejemplo, la zona Growl en mono.
+    const bool wantZone = zoneOn.load() && ! isNonRealtime();
+    if (isNonRealtime())
+        zoneGain = 0.0f;
+    if (wantZone || zoneGain > 0.0f)
+    {
+        const float nyq = (float) currentSampleRate * 0.5f;
+        const float lo  = juce::jlimit (20.0f, nyq * 0.8f, zoneLo.load());
+        const float hi  = juce::jlimit (lo * 1.05f, nyq * 0.95f, zoneHi.load());
+        // Al barrer, los cortes se deslizan (en escala de octavas) en vez de
+        // brincar, para que no truene
+        auto glide = [] (float cur, float target) { return cur < 0.0f ? target : std::exp2 (std::log2 (cur) + 0.35f * (std::log2 (target) - std::log2 (cur))); };
+        const float newLo = glide (zoneCurLo, lo), newHi = glide (zoneCurHi, hi);
+        if (std::abs (newLo - zoneCurLo) > 0.01f || std::abs (newHi - zoneCurHi) > 0.01f)
+            designZoneFilters (newLo, newHi);
+
+        const int chans = juce::jmin (2, numCh);
+        const float target = wantZone ? 1.0f : 0.0f;
+        for (int s = 0; s < numSamples; ++s)
+        {
+            zoneGain = target > zoneGain ? juce::jmin (target, zoneGain + listenStep)
+                                         : juce::jmax (target, zoneGain - listenStep);
+            for (int c = 0; c < chans; ++c)
+            {
+                float* d = buffer.getWritePointer (c);
+                float y = d[s];
+                for (auto& f : zoneFilters)
+                    y = f.process (y, c);
+                d[s] += zoneGain * (y - d[s]);
+            }
+        }
+        if (! wantZone && zoneGain <= 0.0f)
+        {
+            for (auto& f : zoneFilters) f.reset();
+            zoneCurLo = zoneCurHi = -1.0f;
+        }
+    }
+    zoneSounding.store (zoneGain > 0.0f);
+}
+
+void BarSpectrumAnalyzerAudioProcessor::designZoneFilters (float lo, float hi)
+{
+    zoneCurLo = lo;
+    zoneCurHi = hi;
+    const double fs = currentSampleRate;
+    auto design = [fs] (Biquad& f, double hz, bool highPass, bool bypass)
+    {
+        if (bypass) { f.b0 = 1; f.b1 = f.b2 = f.a1 = f.a2 = 0; return; }
+        const double w0 = juce::MathConstants<double>::twoPi * hz / fs;
+        const double cs = std::cos (w0), alpha = std::sin (w0) / (2.0 * 0.7071067811865476);
+        const double a0 = 1.0 + alpha;
+        const double b0 = highPass ? (1.0 + cs) * 0.5 : (1.0 - cs) * 0.5;
+        const double b1 = highPass ? -(1.0 + cs) : (1.0 - cs);
+        f.b0 = (float) (b0 / a0);  f.b1 = (float) (b1 / a0);  f.b2 = (float) (b0 / a0);
+        f.a1 = (float) (-2.0 * cs / a0);  f.a2 = (float) ((1.0 - alpha) / a0);
+    };
+    const bool noHp = lo <= 20.5f, noLp = hi >= 19900.0f || hi >= (float) fs * 0.45f;
+    design (zoneFilters[0], lo, true,  noHp);
+    design (zoneFilters[1], lo, true,  noHp);
+    design (zoneFilters[2], hi, false, noLp);
+    design (zoneFilters[3], hi, false, noLp);
 }
 
 void BarSpectrumAnalyzerAudioProcessor::analyse (const float* left, const float* right, int numChannels, int numSamples)

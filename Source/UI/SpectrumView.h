@@ -32,6 +32,7 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
 
     static constexpr int numBars = 28;
@@ -111,7 +112,15 @@ private:
     bool hoverExact = false;                   // solo para el harness de video; en vivo manda Shift
     SpectrumPeaks peakBuf {}, frozenPeaks {};
     int frozenPeakCount = 0;
-    float shownPeakHz = 0.0f;                  // lectura del pico, suavizada (~0.3 s)
+    float shownPeakHz = 0.0f;
+
+    // Escuchar una zona: clic sostenido en una zona de Guide, o Ctrl + clic
+    // (Cmd en Mac) en la grafica, con barrido al arrastrar
+    enum class ZoneListen { none, guide, cursor };
+    ZoneListen zoneListen = ZoneListen::none;
+    juce::String zoneListenName;
+    void updateZoneListen (juce::Point<float> p);
+    void drawZoneListen (juce::Graphics&);                  // lectura del pico, suavizada (~0.3 s)
 
     // Guide (zonas por instrumento). Se guarda con el proyecto.
     juce::TextButton guideButton { "Guide" };
