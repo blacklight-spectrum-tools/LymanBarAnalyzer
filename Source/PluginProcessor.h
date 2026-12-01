@@ -1,4 +1,5 @@
 #pragma once
+#include "SpectrumPeak.h"
 #include <JuceHeader.h>
 #include <array>
 #include <atomic>
@@ -69,6 +70,18 @@ public:
     {
         return 20.0f * std::pow (1000.0f, (float) point / (float) (numCurvePoints - 1));
     }
+    // Picos de la curva (para la lectura con el mouse): frecuencia exacta
+    // interpolada entre divisiones de la FFT grande y su nivel calibrado.
+    // Se actualizan solo mientras alguien ve la curva.
+    static constexpr int maxPeaks = maxSpectrumPeaks;
+    int getPeaks (SpectrumPeaks& out) const
+    {
+        const int n = juce::jlimit (0, maxPeaks, numPeaks.load());
+        for (int i = 0; i < n; ++i)
+            out[(size_t) i] = SpectrumPeak { peakHz[(size_t) i].load(), peakDb[(size_t) i].load() };
+        return n;
+    }
+
     PhaseAnalyzer& getPhaseAnalyzer() noexcept { return phaseAnalyzer; }
     LevelMeter&    getLevelMeter() noexcept    { return levelMeter; }
     StereoAnalyzer& getStereoAnalyzer() noexcept { return stereoAnalyzer; }
@@ -110,6 +123,7 @@ private:
     void updatePhaseRisk();
     void computeCurveSpectrum (bool restart);
     void computeCurve (const std::vector<float>& avgPower, std::array<std::atomic<float>, numCurvePoints>& curve);
+    void updatePeaks (const std::vector<float>& avgPower);
     float averagingCoefficient (int hopSamples) const;
     void setupAnalysis (double sampleRate);
 
@@ -157,6 +171,9 @@ private:
     std::array<float, numBars> phaseMidPow {}, phaseSidePow {}, phaseOnTime {}, phaseOffTime {};
     std::array<std::atomic<bool>, numBars> phaseRisk {};
     std::array<std::atomic<float>, numCurvePoints> curveMid, curveSide;
+    std::array<std::atomic<float>, maxPeaks> peakHz, peakDb;   // ordenados por frecuencia
+    std::atomic<int> numPeaks { 0 };
+    std::vector<std::pair<float, float>> peakScratch;           // (dB, Hz) de trabajo
 
     PhaseAnalyzer phaseAnalyzer;
     LevelMeter    levelMeter;

@@ -199,6 +199,7 @@ void SpectrumView::setFrozen (bool shouldFreeze)
             frozenCurveMid[(size_t) i]  = audioProcessor.getCurveDb (i, false);
             frozenCurveSide[(size_t) i] = audioProcessor.getCurveDb (i, true);
         }
+        frozenPeakCount = audioProcessor.getPeaks (frozenPeaks);
     }
     else if (! shouldFreeze && frozen)
     {
@@ -764,6 +765,11 @@ void SpectrumView::drawHover (juce::Graphics& g, float tilt, float refDb, bool s
     };
 
     float x = hoverPos->x;
+    float snappedHz = 0.0f;
+    // Shift = lectura fija donde esta el mouse (se revisa al momento, aunque
+    // el mouse no se mueva; en un plugin no siempre llegan eventos de teclado)
+    const bool exact = hoverExact || juce::ModifierKeys::getCurrentModifiersRealtime().isShiftDown();
+    bool fixedShown = false;
     juce::StringArray lines;
     float midShown = -200.0f, sideShown = -200.0f;
 
@@ -788,27 +794,69 @@ void SpectrumView::drawHover (juce::Graphics& g, float tilt, float refDb, bool s
     }
     else
     {
-        // Curva: el valor de la curva en la frecuencia exacta del mouse
-        const float t   = juce::jlimit (0.0f, 1.0f, (x - plot.getX()) / plot.getWidth());
-        const float hz  = 20.0f * std::pow (1000.0f, t);
+        // Curva: el valor de la curva en la frecuencia del mouse, o en el pico
+        // mas cercano (hasta 1/3 de octava) para leer su frecuencia y nota
+        // exactas. Shift = exactamente donde esta el mouse.
+        const float t0  = juce::jlimit (0.0f, 1.0f, (x - plot.getX()) / plot.getWidth());
+        float hz = 20.0f * std::pow (1000.0f, t0);
+        float peakLevel = -200.0f;
+        if (! exact)
+        {
+            const int n = frozen ? frozenPeakCount : audioProcessor.getPeaks (peakBuf);
+            const auto& peaks = frozen ? frozenPeaks : peakBuf;
+            float bestDist = 1.0f / 3.0f;
+            for (int i = 0; i < n; ++i)
+            {
+                const float d = std::abs (std::log2 (peaks[(size_t) i].hz / hz));
+                if (d < bestDist && peaks[(size_t) i].db > minDb)
+                {
+                    bestDist  = d;
+                    peakLevel = peaks[(size_t) i].db;
+                    snappedHz = peaks[(size_t) i].hz;
+                }
+            }
+            if (peakLevel > -200.0f)
+            {
+                // Mismo pico (menos de ~60 cents de diferencia): se promedia en
+                // escala de notas para que los cents no bailen; otro pico o una
+                // nota nueva: la lectura salta directo.
+                if (shownPeakHz > 0.0f && std::abs (std::log2 (snappedHz / shownPeakHz)) < 0.05f && ! frozen)
+                    shownPeakHz = std::exp2 (std::log2 (shownPeakHz) + 0.12f * (std::log2 (snappedHz) - std::log2 (shownPeakHz)));
+                else
+                    shownPeakHz = snappedHz;
+                hz = shownPeakHz;
+            }
+            else
+            {
+                shownPeakHz = 0.0f;
+            }
+        }
+        const bool  onPeak = peakLevel > -200.0f;
+        const float t   = juce::jlimit (0.0f, 1.0f, std::log (hz / 20.0f) / std::log (1000.0f));
+        x = plot.getX() + t * plot.getWidth();
         const float pos = t * (float) (P::numCurvePoints - 1);
         const int   k   = juce::jlimit (0, P::numCurvePoints - 2, (int) pos);
         const float f   = pos - (float) k;
         const float tiltOff = tilt * std::log2 (hz / 1000.0f);
         auto valueAt = [&] (bool side) { return curveDb (k, side) + (curveDb (k + 1, side) - curveDb (k, side)) * f; };
-        midShown  = valueAt (false) + tiltOff;
+        midShown  = onPeak ? peakLevel + tiltOff : valueAt (false) + tiltOff;
         sideShown = valueAt (true) + tiltOff;
 
         const juce::String hzText = hz < 100.0f ? juce::String (hz, 1) + " Hz"
                                   : hz < 1000.0f ? juce::String (juce::roundToInt (hz)) + " Hz"
                                                  : juce::String (hz / 1000.0f, 2) + " kHz";
-        lines.add (hzText + "   " + noteName (hz));
+        // En el sub las notas estan a 2-3 Hz una de otra: la nota es aproximada
+        const juce::String approx = hz < 60.0f ? juce::String (juce::CharPointer_UTF8 ("\xe2\x89\x88")) : juce::String();
+        fixedShown = exact;
+        lines.add ((onPeak ? "Peak " : exact ? "Fixed " : "") + hzText + "   " + approx + noteName (hz));
+        if (onPeak && hz < 60.0f)
+            lines.add ("(approx. note in the sub)");
     }
 
     // Lineas: vertical en la frecuencia; horizontal desde el punto de la
     // senal hasta la escala de dB (se lee el nivel real, no el del mouse)
     const float midY = dbToY (midShown);
-    g.setColour (Palette::text.withAlpha (0.35f));
+    g.setColour (fixedShown ? Palette::barOver.withAlpha (0.75f) : Palette::text.withAlpha (0.35f));
     g.drawVerticalLine ((int) x, plot.getY(), plot.getBottom());
     if (midShown > minDb)
         g.drawHorizontalLine ((int) midY, plot.getX(), x);
@@ -871,7 +919,7 @@ void SpectrumView::drawHover (juce::Graphics& g, float tilt, float refDb, bool s
     g.setFont (juce::FontOptions (Palette::fs (11.5f)));
     const int rows = lines.size() + (refLine.isNotEmpty() ? 1 : 0) + (gapLine.isNotEmpty() ? 1 : 0)
                    + (verdict.isNotEmpty() ? 1 : 0) + (bandRisk ? 1 : 0);
-    const float w = ((gapLine.isNotEmpty() || bandRisk) ? 212.0f : 150.0f) * k, h = 8.0f + rowH * (float) rows;
+    const float w = ((gapLine.isNotEmpty() || bandRisk) ? 212.0f : (lines[0].startsWith ("Peak") || lines[0].startsWith ("Fixed")) ? 190.0f : 150.0f) * k, h = 8.0f + rowH * (float) rows;
     float bx = hoverPos->x + 14.0f, by = hoverPos->y + 14.0f;
     if (bx + w > plot.getRight()) bx = hoverPos->x - 14.0f - w;
     if (by + h > plot.getBottom()) by = hoverPos->y - 14.0f - h;
@@ -879,14 +927,25 @@ void SpectrumView::drawHover (juce::Graphics& g, float tilt, float refDb, bool s
 
     g.setColour (Palette::panel.withAlpha (0.94f));
     g.fillRoundedRectangle (box, 4.0f);
-    g.setColour (Palette::grid);
-    g.drawRoundedRectangle (box, 4.0f, 1.0f);
+    // Fija (Shift): borde lila y la primera linea en "pastilla" lila, para
+    // que se distinga de un vistazo de la lectura que brinca al pico
+    g.setColour (fixedShown ? Palette::barOver : Palette::grid);
+    g.drawRoundedRectangle (box, 4.0f, fixedShown ? 1.6f : 1.0f);
 
     auto row = box.reduced (8.0f, 4.0f).withHeight (rowH);
     for (int i = 0; i < lines.size(); ++i)
     {
         const bool isSide = lines[i].startsWith ("Side");
-        g.setColour (i == 0 ? Palette::text : isSide ? Palette::side : lines[i].startsWith ("(") ? Palette::textDim : Palette::barOver);
+        if (i == 0 && fixedShown)
+        {
+            g.setColour (Palette::barOver);
+            g.fillRoundedRectangle (row.expanded (4.0f, 0.0f).reduced (0.0f, 1.0f), 3.0f);
+            g.setColour (Palette::background);
+        }
+        else
+        {
+            g.setColour (i == 0 ? Palette::text : isSide ? Palette::side : lines[i].startsWith ("(") ? Palette::textDim : Palette::barOver);
+        }
         g.drawText (lines[i], row, juce::Justification::centredLeft);
         row.translate (0.0f, rowH);
     }

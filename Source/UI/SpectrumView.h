@@ -1,4 +1,5 @@
 #pragma once
+#include "../SpectrumPeak.h"
 #include <JuceHeader.h>
 #include <array>
 #include <optional>
@@ -43,7 +44,7 @@ public:
     void showSettingsMenu (juce::Component& target, juce::Component* parent = nullptr);
 
     // Para pruebas / capturas: posicion del mouse y zona de la grafica
-    void setHoverPosition (std::optional<juce::Point<float>> p) { hoverPos = p; }
+    void setHoverPosition (std::optional<juce::Point<float>> p, bool exact = false) { hoverPos = p; hoverExact = exact; }
     juce::Rectangle<float> getPlotArea() const { return plotArea; }
     juce::Rectangle<float> getGuideArea() const { return guideArea; }
     void setGuideHover (std::optional<juce::Point<float>> p) { guideHoverPos = p; }
@@ -104,8 +105,13 @@ private:
     std::array<bool, numBars>  frozenPhaseRisk {};
     std::vector<float> frozenCurveMid, frozenCurveSide;
 
-    // Lectura al pasar el mouse por la grafica
+    // Lectura al pasar el mouse por la grafica. En la curva brinca al pico
+    // mas cercano (Shift = leer exactamente donde esta el mouse).
     std::optional<juce::Point<float>> hoverPos;
+    bool hoverExact = false;                   // solo para el harness de video; en vivo manda Shift
+    SpectrumPeaks peakBuf {}, frozenPeaks {};
+    int frozenPeakCount = 0;
+    float shownPeakHz = 0.0f;                  // lectura del pico, suavizada (~0.3 s)
 
     // Guide (zonas por instrumento). Se guarda con el proyecto.
     juce::TextButton guideButton { "Guide" };

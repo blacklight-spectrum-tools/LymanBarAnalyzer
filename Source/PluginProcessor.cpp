@@ -74,6 +74,8 @@ void BarSpectrumAnalyzerAudioProcessor::setupAnalysis (double sampleRate)
 
     // Ventana de cada punto de la curva (~1/24 de octava), en divisiones
     const double curveBin = currentSampleRate / (double) curveFftSize;
+    peakScratch.reserve ((size_t) curveFftSize / 4);
+    numPeaks.store (0);
     const int    lastCurveBin = curveFftSize / 2 - 1;
     for (int p = 0; p < numCurvePoints; ++p)
     {
@@ -355,7 +357,76 @@ void BarSpectrumAnalyzerAudioProcessor::computeCurveSpectrum (bool restart)
         }
 
         computeCurve (avgPower, c == 0 ? curveMid : curveSide);
+        if (c == 0)
+            updatePeaks (avgPower);
     }
+}
+
+void BarSpectrumAnalyzerAudioProcessor::updatePeaks (const std::vector<float>& avgPower)
+{
+    // Picos del espectro promediado (Mid): maximo local dentro de ~1/24 de
+    // octava y que sobresalga al menos 3 dB de lo que lo rodea (~1/6 oct).
+    // La frecuencia se afina con la parabola en dB de las tres divisiones
+    // (con ventana Hann el error es de centesimas de division: unos cents
+    // en el sub). El nivel usa la misma calibracion que la curva.
+    const double binHz  = currentSampleRate / (double) curveFftSize;
+    const int    last   = curveFftSize / 2 - 2;
+    const int    kLo    = juce::jmax (2, (int) std::ceil (18.0 / binHz));
+    const int    kHi    = juce::jmin (last, (int) (20000.0 / binHz));
+    const float  scale2 = (2.0f / (float) curveFftSize) * (2.0f / (float) curveFftSize);
+    auto dbOf = [&] (int k) { return 10.0f * std::log10 (juce::jmax (1.0e-10f, avgPower[(size_t) k] * scale2)); };
+
+    peakScratch.clear();
+    for (int k = kLo; k <= kHi; ++k)
+    {
+        const float pk = avgPower[(size_t) k];
+        if (pk <= avgPower[(size_t) k - 1] || pk < avgPower[(size_t) k + 1])
+            continue;
+
+        const int w = juce::jmax (1, (int) std::lround (k * 0.029));        // ~1/24 oct
+        bool isMax = true;
+        for (int j = juce::jmax (1, k - w); j <= juce::jmin (last + 1, k + w) && isMax; ++j)
+            if (avgPower[(size_t) j] > pk) isMax = false;
+        if (! isMax)
+            continue;
+
+        const float b = dbOf (k);
+        if (b < -90.0f)
+            continue;
+
+        const int r = juce::jmax (3, (int) std::lround (k * 0.12));        // ~1/6 oct
+        float lowest = b;
+        for (int j = juce::jmax (1, k - r); j <= juce::jmin (last + 1, k + r); ++j)
+            lowest = juce::jmin (lowest, dbOf (j));
+        if (b - lowest < 3.0f)
+            continue;
+
+        const float a = dbOf (k - 1), c = dbOf (k + 1), den = a - 2.0f * b + c;
+        float off = 0.0f, level = b;
+        if (den < 0.0f)
+        {
+            off   = juce::jlimit (-0.5f, 0.5f, 0.5f * (a - c) / den);
+            level = b - 0.25f * (a - c) * off;
+        }
+        peakScratch.emplace_back (level, (float) (((double) k + off) * binHz));
+    }
+
+    // Los mas fuertes, luego ordenados por frecuencia
+    if ((int) peakScratch.size() > maxPeaks)
+    {
+        std::nth_element (peakScratch.begin(), peakScratch.begin() + maxPeaks, peakScratch.end(),
+                          [] (const auto& x, const auto& y) { return x.first > y.first; });
+        peakScratch.resize ((size_t) maxPeaks);
+    }
+    std::sort (peakScratch.begin(), peakScratch.end(), [] (const auto& x, const auto& y) { return x.second < y.second; });
+
+    const int n = (int) peakScratch.size();
+    for (int i = 0; i < n; ++i)
+    {
+        peakHz[(size_t) i].store (peakScratch[(size_t) i].second);
+        peakDb[(size_t) i].store (peakScratch[(size_t) i].first);
+    }
+    numPeaks.store (n);
 }
 
 void BarSpectrumAnalyzerAudioProcessor::computeCurve (const std::vector<float>& avgPower,
