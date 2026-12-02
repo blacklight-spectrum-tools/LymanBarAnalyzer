@@ -118,7 +118,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout BarSpectrumAnalyzerAudioProc
         juce::ParameterID { "style", 1 }, "Style",
         juce::StringArray { "Bars", "Curve" }, 0));
 
-    // Promedio de la curva (como el "Avg time" de SPAN). Las barras no se
+    // Promedio de la curva (como el "avg time" de la mayoria de los analizadores). Las barras no se
     // promedian: siguen mostrando los golpes tal cual para decidir.
     params.push_back (std::make_unique<juce::AudioParameterChoice> (
         juce::ParameterID { "curveSpeed", 1 }, "Curve speed",
@@ -143,6 +143,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout BarSpectrumAnalyzerAudioProc
     params.push_back (std::make_unique<juce::AudioParameterChoice> (
         juce::ParameterID { "listenMode", 1 }, "Listen mode",
         juce::StringArray { "Mono", "Side" }, 0));
+    // Techo de la grafica (1.6). 0 dBFS por defecto: se ve el espacio real
+    // hasta el clip. Bajarlo (como suelen venir otros analizadores, de -18 hacia abajo)
+    // agranda las barras de pistas bajas; la grafica avisa que no es 0 dBFS.
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { "top", 1 }, "Graph top",
+        juce::StringArray { "0 dBFS", "-6 dB", "-12 dB", "-18 dB" }, 0));
     return { params.begin(), params.end() };
 }
 

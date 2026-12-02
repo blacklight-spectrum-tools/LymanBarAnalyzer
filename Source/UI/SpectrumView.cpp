@@ -319,6 +319,11 @@ void SpectrumView::showSettingsMenu (juce::Component& target, juce::Component* p
     for (int i = 0; i < 3; ++i)
         menu.addItem (11 + i, ranges[i], true, current ("range") == i);
 
+    menu.addSectionHeader ("Graph top");
+    const char* tops[] = { "0 dBFS (real headroom)", "-6 dB", "-12 dB", "-18 dB" };
+    for (int i = 0; i < 4; ++i)
+        menu.addItem (61 + i, tops[i], true, current ("top") == i);
+
     menu.addSectionHeader ("Peak hold");
     menu.addItem (21, "Normal (1 s)", true, current ("peakHold") == 0);
     menu.addItem (22, "Infinite (whole song)", true, current ("peakHold") == 1);
@@ -365,6 +370,7 @@ void SpectrumView::showSettingsMenu (juce::Component& target, juce::Component* p
 
                             if (result >= 1 && result <= 3)        setChoice ("curveSpeed", result - 1);
                             else if (result >= 11 && result <= 13) setChoice ("range", result - 11);
+                            else if (result >= 61 && result <= 64) setChoice ("top", result - 61);
                             else if (result == 21 || result == 22)
                             {
                                 setChoice ("peakHold", result - 21);
@@ -619,7 +625,9 @@ void SpectrumView::paint (juce::Graphics& g)
     const float barWidth = (plot.getWidth() - barGap * (float) (numBars - 1)) / (float) numBars;
 
     static constexpr float ranges[] = { -60.0f, -72.0f, -84.0f };
-    minDb = ranges[juce::jlimit (0, 2, (int) std::round (audioProcessor.apvts.getRawParameterValue ("range")->load()))];
+    static constexpr float tops[]   = { 0.0f, -6.0f, -12.0f, -18.0f };
+    maxDb = tops[juce::jlimit (0, 3, (int) std::round (audioProcessor.apvts.getRawParameterValue ("top")->load()))];
+    minDb = maxDb + ranges[juce::jlimit (0, 2, (int) std::round (audioProcessor.apvts.getRawParameterValue ("range")->load()))];
 
     const float refDb = audioProcessor.apvts.getRawParameterValue ("referenceDb")->load();
     const int   tiltIndex = juce::jlimit (0, 2, (int) std::round (audioProcessor.apvts.getRawParameterValue ("tilt")->load()));
@@ -643,13 +651,14 @@ void SpectrumView::paint (juce::Graphics& g)
     g.setFont (juce::FontOptions (Palette::fs (11.0f)));
     const float dbLabelW = Palette::big (30.0f, 40.0f), labelH = Palette::big (14.0f, 19.0f);
 
-    // Rejilla de dB cada 12 dB
-    for (int db = 0; db >= (int) minDb; db -= 12)
+    // Rejilla de dB cada 12 dB, desde el techo
+    for (int db = (int) maxDb; db >= (int) minDb; db -= 12)
     {
         const float y = dbToY ((float) db);
         g.setColour (Palette::grid.withAlpha (0.6f));
         g.drawHorizontalLine ((int) y, plot.getX(), plot.getRight());
-        g.setColour (Palette::textDim);
+        // Techo abajo de 0 dBFS: su numero va en amarillo (aviso discreto)
+        g.setColour (db == (int) maxDb && maxDb < 0.0f ? Palette::warn : Palette::textDim);
         g.drawText (juce::String (db), juce::Rectangle<float> (plot.getX() - dbLabelW - 4.0f, y - labelH * 0.5f, dbLabelW, labelH),
                     juce::Justification::centredRight);
     }
@@ -836,6 +845,23 @@ void SpectrumView::paint (juce::Graphics& g)
         g.drawText ("FROZEN", juce::Rectangle<float> (plot.getX() + 8.0f, plot.getY() + 6.0f, 110.0f, labelH),
                     juce::Justification::centredLeft);
         g.setFont (juce::FontOptions (11.0f));
+    }
+
+    // Techo abajo de 0 dBFS: las barras que lo rebasan se marcan arriba (hay
+    // espacio real hasta el clip; solo no caben en la grafica)
+    if (maxDb < 0.0f)
+    {
+        if (showBars)
+        {
+            g.setColour (Palette::warn);
+            for (int i = 0; i < numBars; ++i)
+            {
+                const float centreHz = std::sqrt (audioProcessor.getBandFrequency (i) * audioProcessor.getBandFrequency (i + 1));
+                const float db = barDb (i) + tilt * std::log2 (centreHz / 1000.0f);
+                if (db > maxDb + 0.5f)
+                    g.fillRect (juce::Rectangle<float> (plot.getX() + (float) i * (barWidth + barGap), plot.getY(), barWidth, 3.0f));
+            }
+        }
     }
 
     if (guideOn)
@@ -1204,14 +1230,17 @@ void SpectrumView::drawLevelMeter (juce::Graphics& g)
     const float colW   = (meterArea.getWidth() - colGap) * 0.5f;
     const float pitch  = 4.0f, segH = 3.0f;
 
+    // El medidor L/R siempre va en dBFS reales (0 arriba), aunque la grafica
+    // tenga el techo mas abajo: sus zonas (-1 dB rojo) son absolutas.
+    const float mMax = 0.0f, mMin = minDb - maxDb;
     auto dbToY = [&] (float db)
     {
-        return juce::jmap (juce::jlimit (minDb, maxDb, db), minDb, maxDb, meterArea.getBottom(), meterArea.getY());
+        return juce::jmap (juce::jlimit (mMin, mMax, db), mMin, mMax, meterArea.getBottom(), meterArea.getY());
     };
 
     auto dbForY = [&] (float y)
     {
-        return juce::jmap (y, meterArea.getBottom(), meterArea.getY(), minDb, maxDb);
+        return juce::jmap (y, meterArea.getBottom(), meterArea.getY(), mMin, mMax);
     };
 
     // Zonas de intensidad: morado (bajo), lila (-12 a -6), amarillo (-6 a -1),
@@ -1251,7 +1280,7 @@ void SpectrumView::drawLevelMeter (juce::Graphics& g)
             g.fillRect (x, y, colW, segH);
         }
 
-        if (shown > minDb)
+        if (shown > mMin)
         {
             const auto zone = zoneColour (shown);
             g.setColour (zone == Palette::barNormal ? Palette::text : zone);

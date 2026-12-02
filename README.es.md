@@ -86,7 +86,7 @@ Probado hasta ahora en FL Studio. Están planeadas versiones para Pro Tools
   filtro, así que las bandas vecinas quedan 38 dB separadas. El kick y el
   bajo caen en barras distintas.
 - Estilo **Barras o Curva**. Las barras reaccionan al instante (para
-  decidir); la curva se promedia como SPAN (para comparar), con 240 puntos
+  decidir); la curva se promedia como en la mayoría de los analizadores (para comparar), con 240 puntos
   y resolución de ~3 Hz en graves, así las notas del kick y del bajo salen
   como picos separados. Velocidad de la curva: Fast / Normal / Slow.
 - Línea de referencia de compresión: lo que la pasa se ilumina y muestra
@@ -198,7 +198,7 @@ versión sale cuando está probada en mezclas reales.
 
 **1.4 — publicada**
 
-- [x] Curva más estable y con más detalle: promediada como SPAN, resolución de
+- [x] Curva más estable y con más detalle: promediada como en la mayoría de los analizadores, resolución de
       ~3 Hz en graves (las notas del kick y del bajo salen como picos separados)
 - [x] Rango vertical (60 / 72 / 84 dB) y menú de configuración
 - [x] Freeze y hold infinito de picos (lo más fuerte que llegó cada banda en

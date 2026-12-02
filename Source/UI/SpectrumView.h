@@ -148,7 +148,7 @@ private:
     float  frameDt = 0.0f;
 
     float minDb = -60.0f;                    // fondo de la grafica (parametro "range")
-    static constexpr float maxDb = 0.0f;
+    float maxDb = 0.0f;                      // techo de la grafica (parametro "top"; 0 dBFS por defecto)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SpectrumView)
 };

@@ -12,7 +12,7 @@
 #include <vector>
 
 /**
-    Analizador de espectro de referencia en BARRAS (estilo SPAN pero
+    Analizador de espectro de referencia en BARRAS (como un analizador clasico, pero
     con niveles por banda en vez de curva continua), con pestana de fase
     estereo (goniometro + correlacion).
 
@@ -152,7 +152,7 @@ private:
 
     // Vista en curva: su propia FFT, 8 veces mas grande que la de las barras
     // (16384 a 44.1/48 kHz -> divisiones de ~2.9 Hz, ventana de ~340 ms), con
-    // el espectro PROMEDIADO en energia (como SPAN) para que la forma se vea
+    // el espectro PROMEDIADO en energia (como la mayoria de los analizadores) para que la forma se vea
     // estable. Una sola FFT para toda la curva: sin costuras entre graves y
     // agudos. Solo se calcula mientras alguien ve la curva (ahorra CPU).
     int curveFftSize = 16384;

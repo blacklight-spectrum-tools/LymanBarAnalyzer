@@ -84,7 +84,7 @@ are planned.
 - Real low-end resolution: below 240 Hz each bar has its own filter, so
   neighbouring bands are 38 dB apart. Kick and bass land in different bars.
 - **Bars or Curve** style. Bars react instantly (to decide); the curve is
-  averaged like SPAN (to compare), with 240 points and ~3 Hz resolution in
+  averaged like most analyzers (to compare), with 240 points and ~3 Hz resolution in
   the low end, so kick and bass notes show as separate peaks. Curve speed:
   Fast / Normal / Slow.
 - Compression reference line: whatever goes above it lights up and shows by
@@ -191,7 +191,7 @@ ships when it is tested in real mixes.
 
 **1.4 — released**
 
-- [x] Smoother, more detailed curve: averaged like SPAN, ~3 Hz resolution in the
+- [x] Smoother, more detailed curve: averaged like most analyzers, ~3 Hz resolution in the
       low end (kick and bass notes show as separate peaks)
 - [x] Vertical range (60 / 72 / 84 dB) and a settings menu
 - [x] Freeze and infinite peak hold (the loudest each band got in the whole song)
