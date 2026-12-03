@@ -247,11 +247,17 @@ versión sale cuando está probada en mezclas reales.
 - [x] Aviso de fase por banda (marca roja donde una banda se cancelaría en
       mono)
 
-**Más adelante**
+**1.7 — la siguiente**
 
 - [ ] Aviso de choque medido en el mismo instante (para que vea tu
       sidechain): qué tan seguido dos canales suenan fuerte en la misma
       banda al mismo tiempo
+- [ ] Nueva imagen: interfaz rediseñada con los materiales de la serie
+      Blacklight (mismo orden y mismas lecturas, más descansada con más
+      datos en pantalla)
+
+**Más adelante**
+
 - [ ] Vista de 31 bandas ISO
 - [ ] macOS (AU y VST3)
 

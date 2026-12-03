@@ -237,10 +237,16 @@ ships when it is tested in real mixes.
 - [x] Mono / Side listen button (hold to listen; turns itself off on export)
 - [x] Per-band phase warning (red mark where a band would cancel in mono)
 
-**Later**
+**1.7 — next**
 
 - [ ] Clash warning measured at the same moment (so it sees your sidechain):
       how often two channels are loud in the same band at the same time
+- [ ] New look: a redesigned interface with the materials of the Blacklight
+      series (same layout and readings, easier on the eyes with more data
+      on screen)
+
+**Later**
+
 - [ ] 31-band ISO view
 - [ ] macOS (AU and VST3)
 
