@@ -45,6 +45,12 @@ Prefer to copy it yourself? Each release also has a `.zip` with the
 
 ![Master tab on the master: integrated loudness, True Peak, PLR and what each streaming platform does with your level](docs/images/master.png)
 
+**New in 1.6**
+
+![Ghost: the bass (peach) over the kick, picked from another Lyman in the same project; the energy both share is tinted](docs/images/ghost.png)
+
+![Graph top lowered to -18 dB: the top number turns yellow and the bar that goes past it gets a yellow mark](docs/images/graph-top.png)
+
 **New in 1.5**
 
 ![Guide on a vocal track: zones named above the graph; hovering one shows its range, what it does and how far it is from the reference](docs/images/guide.png)
@@ -108,6 +114,24 @@ are planned.
   which frequencies are wide and which sit in the center.
 - Vertical range 60 / 72 / 84 dB, in the settings menu (gear next to the
   logo).
+- **Graph top:** 0 dBFS by default, so you see the real headroom up to the
+  clip. You can lower it to -6, -12 or -18 dB to make quiet tracks bigger,
+  the way many analyzers show it; the top number turns yellow and any bar
+  that goes past it gets a yellow mark. The L/R meter always stays in real
+  dBFS.
+- **Peak readout in Curve:** hovering snaps to the nearest peak and shows
+  its exact frequency and note (`Peak 49.0 Hz · G1 -2¢`), so you can tune a
+  kick or an 808. Hold **Shift** to read exactly where the mouse is. Below
+  60 Hz the note is marked as approximate.
+- **Listen to a zone:** with Guide on, click a zone name (Growl, Mud...) to
+  hear only that range. Ctrl + click and hold on the graph to hear a narrow
+  band around the cursor and drag to sweep it. Momentary, never saved with
+  the project, and off on export.
+- **Ghost:** overlay another Lyman from the same project (for example the
+  bass over the kick), picked by track name, to see where they share the
+  same frequencies. The other channel shows in peach; the energy both share
+  is tinted. It reconnects by itself when you open the project. Works
+  between plug-ins loaded in the same DAW process.
 - **Guide:** instrument zones above the graph (vocal, kick, bass / 808,
   snare, guitar, keys, or the whole mix). Picked automatically from the
   track name ("Lead Vox", "Kik", "808"...) or by hand. Hover a zone to see
@@ -149,6 +173,8 @@ are planned.
   Link to controller). It never stays on: a project always opens in stereo,
   and exports are never affected.
 - A DC offset warning in the header.
+- **Check for updates** in the settings menu opens the download page in
+  your browser. Lyman itself never connects to the internet.
 - Colour themes in the settings menu: **Blacklight**, **Graphite** (neutral,
   for long sessions) and **Dim** (dark rooms), plus colour-blind safe alerts.
   Your choice is shared by every Lyman you open.
@@ -178,6 +204,17 @@ The window is resizable and remembers its size and last open tab.
 Everything below is planned for the **free** version. No dates: each release
 ships when it is tested in real mixes.
 
+**1.6 — released**
+
+- [x] Ghost: another Lyman from the project over yours (kick vs bass), with
+      the shared energy tinted
+- [x] Listen to a Guide zone, or sweep a band with Ctrl + click
+- [x] Hover readout snaps to the nearest peak in Curve (exact note; Shift
+      to read where the mouse is)
+- [x] Adjustable graph top (0 / -6 / -12 / -18 dB)
+- [x] Check for updates in the settings menu; the installer replaces the
+      previous version cleanly
+
 **1.5 — released**
 
 - [x] Guide: instrument zones (vocal, kick, bass / 808, snare, guitar, keys,
@@ -202,13 +239,28 @@ ships when it is tested in real mixes.
 
 **Later**
 
-- [ ] Channel ghost: see another channel's curve behind yours to spot masking
-- [ ] Kick / bass note check (are they clashing?)
+- [ ] Clash warning measured at the same moment (so it sees your sidechain):
+      how often two channels are loud in the same band at the same time
 - [ ] 31-band ISO view
 - [ ] macOS (AU and VST3)
 
 Ideas and feedback are welcome in
 [Issues](https://github.com/blacklight-spectrum-tools/LymanBarAnalyzer/issues).
+
+## FAQ
+
+**Why does Lyman look lower than other analyzers?**
+Many analyzers show the graph from -18 dB down and add a slope of 4.5 dB per
+octave by default. Lyman starts at 0 dBFS so you see the real room up to the
+clip, and uses a 0 dB tilt. The values are the same: a band at -38 dB reads
+-38 in both. To compare them side by side, set Tilt to 4.5 and lower the
+**Graph top** to -18 dB in the settings menu.
+
+**Why does a quiet channel still show the same spectrum when I lower its fader?**
+In almost every DAW, plug-ins on a channel sit before its fader, and no
+plug-in can read the fader. The shape of the spectrum doesn't change with
+volume; to compare levels between channels, check them on a bus or the
+master.
 
 ## Building from source
 

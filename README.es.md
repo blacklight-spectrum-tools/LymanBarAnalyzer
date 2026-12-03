@@ -46,6 +46,12 @@ Configuración de Windows → Aplicaciones.
 
 ![Pestaña Master en el master: sonoridad integrada, True Peak, PLR y qué hace cada plataforma de streaming con tu nivel](docs/images/master.png)
 
+**Nuevo en la 1.6**
+
+![Fantasma: el bajo (durazno) encima del kick, tomado de otro Lyman del mismo proyecto; la energía que comparten se sombrea](docs/images/ghost.png)
+
+![Techo de la gráfica en -18 dB: el número del techo se pinta amarillo y la barra que lo rebasa lleva una marca amarilla](docs/images/graph-top.png)
+
 **Nuevo en la 1.5**
 
 ![Guide en una pista de voz: zonas con nombre arriba de la gráfica; al pasar el mouse muestra su rango, qué hace y qué tan lejos está de la referencia](docs/images/guide.png)
@@ -112,6 +118,24 @@ Probado hasta ahora en FL Studio. Están planeadas versiones para Pro Tools
   frecuencias están abiertas y cuáles en el centro.
 - Rango vertical de 60 / 72 / 84 dB, en el menú de configuración (engrane
   junto al logo).
+- **Techo de la gráfica:** 0 dBFS de fábrica, para ver el espacio real hasta
+  el clip. Lo puedes bajar a -6, -12 o -18 dB para que las pistas bajitas se
+  vean más grandes, como lo muestran muchos analizadores; el número del
+  techo se pinta amarillo y las barras que lo rebasan llevan una marca
+  amarilla. El medidor L/R siempre queda en dBFS reales.
+- **Lectura del pico en Curve:** al pasar el mouse, la lectura se pega al
+  pico más cercano y da su frecuencia y nota exactas (`Peak 49.0 Hz · G1 -2¢`),
+  para afinar un kick o un 808. Con **Shift** lees justo donde está el mouse.
+  Debajo de 60 Hz la nota se marca como aproximada.
+- **Escuchar una zona:** con Guide prendido, clic en el nombre de una zona
+  (Growl, Mud...) y oyes solo ese rango. Ctrl + clic sostenido en la gráfica
+  para oír una banda angosta alrededor del cursor, y arrastra para barrerla.
+  Es momentáneo, no se guarda en el proyecto y se apaga al exportar.
+- **Fantasma (Ghost):** encima de tu gráfica, otro Lyman del mismo proyecto
+  (por ejemplo, el bajo sobre el kick), elegido por el nombre de la pista,
+  para ver dónde comparten frecuencias. El otro canal se ve en durazno y la
+  energía que comparten se sombrea. Se reconecta solo al abrir el proyecto.
+  Funciona entre plugins abiertos en el mismo proceso del DAW.
 - **Guide:** zonas por instrumento arriba de la gráfica (voz, kick, bajo /
   808, caja, guitarra, teclados o la mezcla completa). Se eligen solas por
   el nombre de la pista ("Lead Vox", "Kik", "808"...) o a mano. Al pasar el
@@ -154,6 +178,8 @@ Probado hasta ahora en FL Studio. Están planeadas versiones para Pro Tools
   prendido: el proyecto siempre abre en estéreo y los exports no se
   afectan.
 - Aviso de DC offset en la cabecera.
+- **Check for updates** en el menú de configuración abre la página de
+  descarga en tu navegador. Lyman nunca se conecta a internet.
 - Temas de color en el menú de configuración: **Blacklight**, **Graphite**
   (neutro, para sesiones largas) y **Dim** (cuartos oscuros), más avisos
   aptos para daltonismo. Tu elección la comparten todos los Lyman que abras.
@@ -185,6 +211,17 @@ abierta.
 Todo lo de esta lista es para la versión **gratuita**. Sin fechas: cada
 versión sale cuando está probada en mezclas reales.
 
+**1.6 — publicada**
+
+- [x] Fantasma: otro Lyman del proyecto encima del tuyo (kick contra bajo),
+      con la energía compartida sombreada
+- [x] Escuchar una zona de Guide, o barrer una banda con Ctrl + clic
+- [x] En Curve, la lectura del mouse se pega al pico más cercano (nota
+      exacta; Shift para leer donde está el mouse)
+- [x] Techo de la gráfica ajustable (0 / -6 / -12 / -18 dB)
+- [x] Buscar actualizaciones en el menú; el instalador reemplaza la versión
+      anterior limpio
+
 **1.5 — publicada**
 
 - [x] Guide: zonas por instrumento (voz, kick, bajo / 808, caja, guitarra,
@@ -212,14 +249,30 @@ versión sale cuando está probada en mezclas reales.
 
 **Más adelante**
 
-- [ ] Fantasma de canal: ver la curva de otro canal detrás de la tuya para
-      detectar enmascaramiento
-- [ ] Revisión de notas kick / bajo (¿están chocando?)
+- [ ] Aviso de choque medido en el mismo instante (para que vea tu
+      sidechain): qué tan seguido dos canales suenan fuerte en la misma
+      banda al mismo tiempo
 - [ ] Vista de 31 bandas ISO
 - [ ] macOS (AU y VST3)
 
 Ideas y comentarios son bienvenidos en
 [Issues](https://github.com/blacklight-spectrum-tools/LymanBarAnalyzer/issues).
+
+## Preguntas frecuentes
+
+**¿Por qué Lyman se ve más bajo que otros analizadores?**
+Muchos analizadores muestran la gráfica de -18 dB hacia abajo y le agregan
+una pendiente de 4.5 dB por octava de fábrica. Lyman arranca en 0 dBFS para
+que veas el espacio real hasta el clip, y con tilt en 0. Los valores son los
+mismos: una banda en -38 dB marca -38 en los dos. Para compararlos lado a
+lado, pon Tilt en 4.5 y baja el **techo de la gráfica** a -18 dB en el menú
+de configuración.
+
+**¿Por qué al bajar el fader de un canal Lyman sigue mostrando lo mismo?**
+En casi todos los DAW, los plugins de un canal van antes de su fader, y
+ningún plugin puede leer el fader. La forma del espectro no cambia con el
+volumen; para comparar niveles entre canales, revísalos en un bus o en el
+master.
 
 ## Compilar desde el código
 
