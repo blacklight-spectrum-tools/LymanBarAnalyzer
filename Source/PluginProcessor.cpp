@@ -15,6 +15,8 @@ BarSpectrumAnalyzerAudioProcessor::BarSpectrumAnalyzerAudioProcessor()
         for (auto& c : *arr)
             c.store (-100.0f);
 
+    linkId = link->add (this);   // Blacklight Link: anotarse en la lista del DAW
+
     // Bordes de banda espaciados logaritmicamente entre 20 Hz y 20 kHz,
     // igual que un analizador de espectro musical (no lineal).
     const double minF = 20.0, maxF = 20000.0;
@@ -93,7 +95,10 @@ void BarSpectrumAnalyzerAudioProcessor::setupAnalysis (double sampleRate)
     curveActive = false;
 }
 
-BarSpectrumAnalyzerAudioProcessor::~BarSpectrumAnalyzerAudioProcessor() {}
+BarSpectrumAnalyzerAudioProcessor::~BarSpectrumAnalyzerAudioProcessor()
+{
+    link->remove (this);   // primero: que nadie nos lea mientras nos destruimos
+}
 
 juce::AudioProcessorValueTreeState::ParameterLayout BarSpectrumAnalyzerAudioProcessor::createLayout()
 {
@@ -576,18 +581,18 @@ void BarSpectrumAnalyzerAudioProcessor::processBlock (juce::AudioBuffer<float>& 
         const float hi  = juce::jlimit (lo * 1.05f, nyq * 0.95f, zoneHi.load());
         // Al barrer, los cortes se deslizan (en escala de octavas) en vez de
         // brincar, para que no truene
-        auto glide = [] (float cur, float target) { return cur < 0.0f ? target : std::exp2 (std::log2 (cur) + 0.35f * (std::log2 (target) - std::log2 (cur))); };
+        auto glide = [] (float cur, float goal) { return cur < 0.0f ? goal : std::exp2 (std::log2 (cur) + 0.35f * (std::log2 (goal) - std::log2 (cur))); };
         const float newLo = glide (zoneCurLo, lo), newHi = glide (zoneCurHi, hi);
         if (std::abs (newLo - zoneCurLo) > 0.01f || std::abs (newHi - zoneCurHi) > 0.01f)
             designZoneFilters (newLo, newHi);
 
-        const int chans = juce::jmin (2, numCh);
-        const float target = wantZone ? 1.0f : 0.0f;
+        const int zoneChans = juce::jmin (2, numCh);
+        const float zoneTarget = wantZone ? 1.0f : 0.0f;
         for (int s = 0; s < numSamples; ++s)
         {
-            zoneGain = target > zoneGain ? juce::jmin (target, zoneGain + listenStep)
-                                         : juce::jmax (target, zoneGain - listenStep);
-            for (int c = 0; c < chans; ++c)
+            zoneGain = zoneTarget > zoneGain ? juce::jmin (zoneTarget, zoneGain + listenStep)
+                                             : juce::jmax (zoneTarget, zoneGain - listenStep);
+            for (int c = 0; c < zoneChans; ++c)
             {
                 float* d = buffer.getWritePointer (c);
                 float y = d[s];
@@ -646,8 +651,9 @@ void BarSpectrumAnalyzerAudioProcessor::analyse (const float* left, const float*
         blockReady = false;
 
         // La curva solo se calcula si hay una ventana abierta en estilo Curve
-        const bool wantCurve = editorsOpen.load() > 0
-                            && apvts.getRawParameterValue ("style")->load() > 0.5f;
+        const bool wantCurve = (editorsOpen.load() > 0
+                                && apvts.getRawParameterValue ("style")->load() > 0.5f)
+                            || juce::Time::currentTimeMillis() - ghostCurveWantedMs.load() < 1500;
         if (wantCurve && ++curveFrameCounter >= curveEvery)
         {
             curveFrameCounter = 0;
@@ -749,4 +755,44 @@ bool BarSpectrumAnalyzerAudioProcessor::isOnMaster() const
     // Automatico: si el DAW no manda nombre, se asume master (como antes)
     const auto name = getTrackName();
     return name.isEmpty() || looksLikeMaster (name);
+}
+
+// --- Blacklight Link ---------------------------------------------------------
+juce::String BarSpectrumAnalyzerAudioProcessor::getLinkName() const
+{
+    const auto t = getTrackName();
+    return t.isNotEmpty() ? t : "Lyman " + juce::String (linkId);
+}
+
+std::vector<BarSpectrumAnalyzerAudioProcessor::LinkPeer> BarSpectrumAnalyzerAudioProcessor::getLinkPeers() const
+{
+    std::vector<LinkPeer> out;
+    const juce::ScopedLock sl (link->lock);
+    for (const auto& e : link->entries)
+        if (e.processor != this)
+            out.push_back ({ e.id, e.processor->getLinkName() });
+    return out;
+}
+
+bool BarSpectrumAnalyzerAudioProcessor::readGhost (int id, float* bars, float* curve, juce::String* name) const
+{
+    const juce::ScopedLock sl (link->lock);
+    for (const auto& e : link->entries)
+    {
+        if (e.id != id || e.processor == this)
+            continue;
+        auto* p = e.processor;
+        for (int i = 0; i < numBars; ++i)
+            bars[i] = p->getBarLevelDb (i);
+        if (curve != nullptr)
+        {
+            p->ghostCurveWantedMs.store (juce::Time::currentTimeMillis());
+            for (int i = 0; i < numCurvePoints; ++i)
+                curve[i] = p->getCurveDb (i, false);
+        }
+        if (name != nullptr)
+            *name = p->getLinkName();
+        return true;
+    }
+    return false;
 }

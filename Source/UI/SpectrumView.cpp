@@ -4,6 +4,10 @@
 #include "BlacklightLookAndFeel.h"
 #include "GuideZones.h"
 
+#ifndef JucePlugin_VersionString
+ #define JucePlugin_VersionString "dev"   // solo en el harness de pruebas
+#endif
+
 namespace
 {
     constexpr float tiltSlopes[] = { 0.0f, 3.0f, 4.5f };   // dB por octava, pivote 1 kHz
@@ -121,6 +125,14 @@ SpectrumView::SpectrumView (BarSpectrumAnalyzerAudioProcessor& p)
                             "and how much it passes the reference)");
     guideButton.onClick = [this] { setGuide (! guideOn); };
     addAndMakeVisible (guideButton);
+
+    // Fantasma: otro Lyman del proyecto encima de este
+    styleSegment (ghostButton, 0, 1);
+    ghostButton.setTooltip ("Ghost: overlay the spectrum of another Lyman in this project "
+                            "(e.g. the bass over the kick) to see where they clash");
+    ghostButton.onClick = [this] { showGhostMenu(); };
+    addAndMakeVisible (ghostButton);
+    ghostCurve.assign ((size_t) BarSpectrumAnalyzerAudioProcessor::numCurvePoints, -100.0f);
 
     instrumentButton.setTooltip ("Guide zones for this instrument. Click to change.");
     instrumentButton.onClick = [this] { showInstrumentMenu(); };
@@ -347,6 +359,9 @@ void SpectrumView::showSettingsMenu (juce::Component& target, juce::Component* p
     juce::PopupMenu::Item support ("Support Lyman (Ko-fi)");
     support.setID (51).setImage (heartIcon());
     menu.addItem (std::move (support));
+    // Lyman nunca se conecta a internet: esto solo abre la pagina de descarga
+    // en el navegador, donde se ve la version mas nueva
+    menu.addItem (52, "Check for updates (you have " + juce::String (JucePlugin_VersionString) + ")");
 
     auto setChoice = [&apvts] (const char* id, int index)
     {
@@ -382,6 +397,7 @@ void SpectrumView::showSettingsMenu (juce::Component& target, juce::Component* p
                             else if (result == 44)                       Palette::setTheme (s.theme, ! s.colourBlind);
                             else if (result == 45)                       Palette::setLargeReadings (! s.largeReadings);
                             else if (result == 51)                       juce::URL (supportUrl).launchInDefaultBrowser();
+                            else if (result == 52)                       juce::URL ("https://blacklightspectrumtools.com/upd").launchInDefaultBrowser();
                         });
 }
 
@@ -454,9 +470,12 @@ void SpectrumView::resized()
     styleLabel.setBounds (row2.removeFromLeft (44));
     for (auto& b : styleButtons)
         b.setBounds (row2.removeFromLeft (narrow ? 50 : 54));
-    freezeButton.setBounds (row2.removeFromRight (64));
-    row2.removeFromRight (6);
+    // De izquierda a derecha: Freeze | Ghost | Guide
     guideButton.setBounds (row2.removeFromRight (60));
+    row2.removeFromRight (6);
+    ghostButton.setBounds (row2.removeFromRight (60));
+    row2.removeFromRight (6);
+    freezeButton.setBounds (row2.removeFromRight (64));
 
     area.removeFromTop (14);
 
@@ -846,6 +865,9 @@ void SpectrumView::paint (juce::Graphics& g)
                     juce::Justification::centredLeft);
         g.setFont (juce::FontOptions (11.0f));
     }
+
+    updateGhost (! showBars);
+    drawGhost (g, tilt, showBars, showSide);
 
     // Techo abajo de 0 dBFS: las barras que lo rebasan se marcan arriba (hay
     // espacio real hasta el clip; solo no caben en la grafica)
@@ -1529,4 +1551,176 @@ void SpectrumView::drawGuideInfo (juce::Graphics& g, float tilt, float refDb, bo
         g.setFont (l.bold ? bold : font);
         g.drawText (l.text, text.removeFromTop (lineH), juce::Justification::centredLeft, false);
     }
+}
+
+// --- Fantasma (Blacklight Link) ----------------------------------------------
+static const juce::Colour ghostColour (0xffFFA66B);   // durazno: distinto del lila (Mid) y el cian (Side)
+
+void SpectrumView::showGhostMenu()
+{
+    const auto peers = audioProcessor.getLinkPeers();
+    const int current = audioProcessor.ghostId.load();
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Ghost: show another Lyman over this one");
+    menu.addItem (1, "Off", true, current == 0);
+    if (peers.empty())
+        menu.addItem (2, "Open Lyman on another channel to compare it here", false, false);
+    for (size_t i = 0; i < peers.size(); ++i)
+        menu.addItem (100 + (int) i, peers[i].name, true, peers[i].id == current);
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&ghostButton),
+                        [this, peers] (int result)
+                        {
+                            if (result == 1)
+                            {
+                                audioProcessor.ghostId.store (0);
+                                audioProcessor.apvts.state.setProperty ("ghostName", juce::String(), nullptr);
+                            }
+                            else if (result >= 100 && result - 100 < (int) peers.size())
+                            {
+                                const auto& p = peers[(size_t) (result - 100)];
+                                audioProcessor.ghostId.store (p.id);
+                                audioProcessor.apvts.state.setProperty ("ghostName", p.name, nullptr);
+                            }
+                            repaint();
+                        });
+}
+
+void SpectrumView::updateGhost (bool wantCurve)
+{
+    int id = audioProcessor.ghostId.load();
+    const juce::String savedName = audioProcessor.apvts.state.getProperty ("ghostName", juce::String()).toString();
+
+    // Al abrir un proyecto el fantasma se busca por nombre (los numeros de
+    // instancia cambian cada vez que se abre el DAW)
+    if (id == 0 && savedName.isNotEmpty())
+        for (const auto& p : audioProcessor.getLinkPeers())
+            if (p.name == savedName) { id = p.id; audioProcessor.ghostId.store (id); break; }
+
+    ghostButton.setToggleState (id != 0 || savedName.isNotEmpty(), juce::dontSendNotification);
+
+    if (id == 0)
+    {
+        ghostValid = false;
+        ghostLabel = savedName.isNotEmpty() ? savedName + " (not open)" : juce::String();
+        return;
+    }
+    if (frozen)                  // congelado: el fantasma tambien se queda quieto
+        return;
+
+    juce::String name;
+    ghostValid = audioProcessor.readGhost (id, ghostBars.data(), wantCurve ? ghostCurve.data() : nullptr, &name);
+    if (ghostValid)
+    {
+        ghostLabel = name;
+        if (name != savedName)   // la pista cambio de nombre: guardar el nuevo
+            audioProcessor.apvts.state.setProperty ("ghostName", name, nullptr);
+    }
+    else
+    {
+        audioProcessor.ghostId.store (0);   // esa instancia se cerro: se buscara por nombre
+        ghostLabel = savedName + " (not open)";
+    }
+}
+
+void SpectrumView::drawGhost (juce::Graphics& g, float tilt, bool showBars, bool showSide)
+{
+    if (ghostLabel.isEmpty())
+        return;
+
+    using P = BarSpectrumAnalyzerAudioProcessor;
+    const auto plot = plotArea;
+    auto dbToY = [&] (float db)
+    {
+        return juce::jmap (juce::jlimit (minDb - 6.0f, maxDb, db), minDb, maxDb, plot.getBottom(), plot.getY());
+    };
+
+    if (ghostValid && showBars)
+    {
+        const float barGap   = juce::jmax (1.0f, plot.getWidth() * 0.004f);
+        const float barWidth = (plot.getWidth() - barGap * (float) (numBars - 1)) / (float) numBars;
+        const float corner   = juce::jmin (2.0f, barWidth * 0.25f);
+        for (int i = 0; i < numBars; ++i)
+        {
+            const float centreHz = std::sqrt (audioProcessor.getBandFrequency (i) * audioProcessor.getBandFrequency (i + 1));
+            const float off  = tilt * std::log2 (centreHz / 1000.0f);
+            const float mine = barDb (i) + off;
+            const float gh   = ghostBars[(size_t) i] + off;
+            const float x    = plot.getX() + (float) i * (barWidth + barGap);
+
+            // Lo que comparten (debajo de los dos): tinte durazno suave
+            const float shared = juce::jmin (mine, gh);
+            if (shared > minDb)
+            {
+                const float sy = dbToY (shared);
+                juce::Path sp;
+                sp.addRoundedRectangle (x, sy, barWidth, plot.getBottom() - sy, corner);
+                g.setColour (ghostColour.withAlpha (0.16f));
+                g.fillPath (sp);
+            }
+
+            // Contorno del otro canal
+            if (gh > minDb)
+            {
+                const float top = dbToY (gh);
+                g.setColour (ghostColour.withAlpha (0.9f));
+                g.drawRoundedRectangle (juce::Rectangle<float> (x + 0.75f, top + 0.75f, barWidth - 1.5f, plot.getBottom() - top - 0.75f), corner, 1.2f);
+                g.fillRect (juce::Rectangle<float> (x, top - 1.0f, barWidth, 2.5f));
+            }
+        }
+    }
+    else if (ghostValid)
+    {
+        std::array<float, P::numCurvePoints> mine, gh;
+        std::array<float, P::numCurvePoints> xs;
+        for (int i = 0; i < P::numCurvePoints; ++i)
+        {
+            const float hz  = P::getCurveFrequency (i);
+            const float off = tilt * std::log2 (hz / 1000.0f);
+            mine[(size_t) i] = curveDb (i, false) + off;
+            gh[(size_t) i]   = ghostCurve[(size_t) i] + off;
+            xs[(size_t) i]   = plot.getX() + std::log (hz / 20.0f) / std::log (1000.0f) * plot.getWidth();
+        }
+        auto yOf = [&] (float db) { return juce::jmin (plot.getBottom(), dbToY (db)); };
+
+        // Zona compartida (debajo de las dos curvas): tinte suave
+        juce::Path shared;
+        shared.startNewSubPath (xs[0], plot.getBottom());
+        for (int i = 0; i < P::numCurvePoints; ++i)
+            shared.lineTo (xs[(size_t) i], yOf (juce::jmin (mine[(size_t) i], gh[(size_t) i])));
+        shared.lineTo (xs[(size_t) P::numCurvePoints - 1], plot.getBottom());
+        shared.closeSubPath();
+        g.setColour (ghostColour.withAlpha (0.14f));
+        g.fillPath (shared);
+
+        // Linea del otro canal con un brillo suave
+        // (sin el tramo pegado al piso: donde el otro canal no suena no se dibuja)
+        juce::Path line;
+        bool drawing = false;
+        for (int i = 0; i < P::numCurvePoints; ++i)
+        {
+            const bool audible = gh[(size_t) i] > minDb + 0.5f
+                              || (i > 0 && gh[(size_t) i - 1] > minDb + 0.5f)
+                              || (i + 1 < P::numCurvePoints && gh[(size_t) i + 1] > minDb + 0.5f);
+            if (! audible) { drawing = false; continue; }
+            if (! drawing) { line.startNewSubPath (xs[(size_t) i], yOf (gh[(size_t) i])); drawing = true; }
+            else           line.lineTo (xs[(size_t) i], yOf (gh[(size_t) i]));
+        }
+        g.setColour (ghostColour.withAlpha (0.18f));
+        g.strokePath (line, juce::PathStrokeType (5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (ghostColour.withAlpha (0.95f));
+        g.strokePath (line, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
+    // Leyenda en el mismo renglon que MID/SIDE (a su izquierda), para no apilar
+    const float k = Palette::big (1.0f, 1.35f);
+    g.setFont (juce::FontOptions (Palette::fs (10.5f), juce::Font::bold));
+    const juce::String text = "GHOST: " + ghostLabel.toUpperCase();
+    const float tw = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), text);
+    const float right = plot.getRight() - (showSide ? 118.0f * k + 14.0f * k : 0.0f);
+    const auto legend = juce::Rectangle<float> (right - tw - 14.0f * k, plot.getY() + 6.0f, tw + 14.0f * k, 14.0f * k);
+    g.setColour (ghostValid ? ghostColour : Palette::textDim);
+    g.drawRect (juce::Rectangle<float> (legend.getX(), legend.getCentreY() - 4.0f * k, 8.0f * k, 8.0f * k), 1.5f);
+    g.drawText (text, legend.withTrimmedLeft (12.0f * k), juce::Justification::centredLeft);
 }

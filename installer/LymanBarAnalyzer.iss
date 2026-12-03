@@ -44,8 +44,13 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [Messages]
-english.ReadyLabel1=Lyman will be installed in your VST3 folder (C:\Program Files\Common Files\VST3). Close your DAW before continuing, then rescan plug-ins.
-spanish.ReadyLabel1=Lyman se instalará en tu carpeta VST3 (C:\Program Files\Common Files\VST3). Cierra tu DAW antes de continuar y después vuelve a buscar plugins.
+english.ReadyLabel1=Lyman will be installed in your VST3 folder (C:\Program Files\Common Files\VST3). If you already have Lyman, the old version is replaced (your projects and settings are kept). Close your DAW before continuing, then rescan plug-ins.
+spanish.ReadyLabel1=Lyman se instalará en tu carpeta VST3 (C:\Program Files\Common Files\VST3). Si ya tienes Lyman, la versión anterior se reemplaza (tus proyectos y ajustes se conservan). Cierra tu DAW antes de continuar y después vuelve a buscar plugins.
+
+[InstallDelete]
+; Antes de copiar, se borra la version anterior completa: la nueva queda
+; limpia, sin archivos viejos dentro del .vst3
+Type: filesandordirs; Name: "{commoncf64}\VST3\{#AppName}.vst3"
 
 [Files]
 ; El .vst3 es una carpeta (bundle): se copia completa

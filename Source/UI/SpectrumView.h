@@ -122,6 +122,17 @@ private:
     void updateZoneListen (juce::Point<float> p);
     void drawZoneListen (juce::Graphics&);                  // lectura del pico, suavizada (~0.3 s)
 
+    // Fantasma (Blacklight Link, 1.6): el espectro de otro Lyman del mismo
+    // DAW encima de este, para ver donde chocan (p. ej. kick y bajo)
+    juce::TextButton ghostButton { "Ghost" };
+    std::array<float, numBars> ghostBars {};
+    std::vector<float> ghostCurve;
+    bool ghostValid = false;
+    juce::String ghostLabel;
+    void showGhostMenu();
+    void updateGhost (bool wantCurve);
+    void drawGhost (juce::Graphics&, float tilt, bool showBars, bool showSide);
+
     // Guide (zonas por instrumento). Se guarda con el proyecto.
     juce::TextButton guideButton { "Guide" };
     juce::TextButton instrumentButton;

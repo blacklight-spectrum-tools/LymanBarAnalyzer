@@ -8,6 +8,7 @@
 #include "Analysis/StereoAnalyzer.h"
 #include "Analysis/LowBandBank.h"
 #include "Analysis/TruePeakMeter.h"
+#include "LymanLink.h"
 #include <memory>
 #include <vector>
 
@@ -116,7 +117,29 @@ public:
     bool isOnMaster() const;                   // decision final (hilo de la interfaz)
     static bool looksLikeMaster (const juce::String& trackName);
 
+    // --- Blacklight Link (1.6): fantasma de otra instancia de Lyman -------
+    // Cada Lyman se anota en una lista comun del DAW. La vista de uno puede
+    // dibujar encima el espectro de otro (p. ej. el bajo sobre el kick) para
+    // ver donde chocan. Solo lectura: nadie toca el audio de nadie.
+    struct LinkPeer { int id; juce::String name; };
+    int getLinkId() const noexcept { return linkId; }
+    juce::String getLinkName() const;              // nombre de la pista o "Lyman N"
+    std::vector<LinkPeer> getLinkPeers() const;     // las demas instancias
+    // Copia las barras (Mid) y, si se pide, la curva de otra instancia.
+    // Devuelve false si esa instancia ya no existe. Hilo de la interfaz.
+    bool readGhost (int id, float* bars, float* curve, juce::String* name) const;
+
+    // Fantasma elegido en esta instancia (0 = ninguno). No es parametro; el
+    // nombre se guarda en el estado para volver a encontrarlo al abrir.
+    std::atomic<int> ghostId { 0 };
+
 private:
+    juce::SharedResourcePointer<LymanLink> link;
+    int linkId = 0;
+    // Otra instancia que nos muestra como fantasma en Curve pide la curva
+    // aunque esta no tenga ventana abierta (marca de tiempo, ms)
+    mutable std::atomic<juce::int64> ghostCurveWantedMs { 0 };
+
     struct SpectrumChannel
     {
         std::vector<float> fifo;
