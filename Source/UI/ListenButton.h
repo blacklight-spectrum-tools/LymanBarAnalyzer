@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "../Palette.h"
+#include "Skin.h"
 
 /**
     Boton de escucha Mono / Side (la unica funcion de Lyman que toca el audio).
@@ -40,22 +41,26 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        auto r = getLocalBounds().toFloat().reduced (0.5f);
+        // Acrilico de la serie. Encendido = ambar (es lo unico que cambia el sonido)
+        auto r = getLocalBounds().toFloat();
+        const float s = r.getHeight() / 84.0f;
+        auto body = r.reduced (6.0f * s);
         const bool on = isOn();
-        const float radius = 4.0f;
 
-        g.setColour (on ? Palette::warn : Palette::panel);
-        g.fillRoundedRectangle (r, radius);
-        g.setColour (on ? Palette::warn : (isMouseOver() ? Palette::barNormal : Palette::grid));
-        g.drawRoundedRectangle (r, radius, 1.0f);
+        Skin::drawAcrylic (g, body, on, false, isMouseOver() && ! on, false);
+        if (on)
+        {
+            g.setColour (Palette::warn.withAlpha (0.42f));
+            g.fillRoundedRectangle (body.reduced (2.0f * s), 12.0f * s);
+        }
 
-        g.setColour (on ? Palette::background : Palette::text);
-        g.setFont (juce::FontOptions (11.5f, juce::Font::bold).withKerningFactor (0.08f));
-        g.drawText (isSideMode() ? "SIDE" : "MONO", r, juce::Justification::centred);
+        g.setColour (on ? Skin::litText : Skin::unlitText);
+        g.setFont (Skin::grotesk (body.getHeight() * 0.56f));
+        g.drawText (isSideMode() ? "SIDE" : "MONO", body, juce::Justification::centred, false);
 
         // Candado chiquito cuando esta fijo
         if (latched && on)
-            g.fillRoundedRectangle (r.getRight() - 9.0f, r.getY() + 4.0f, 4.0f, 4.0f, 1.0f);
+            g.fillRoundedRectangle (body.getRight() - 9.0f * s * 3.0f, body.getY() + 12.0f * s, 12.0f * s, 12.0f * s, 3.0f * s);
     }
 
     void mouseEnter (const juce::MouseEvent&) override { repaint(); }

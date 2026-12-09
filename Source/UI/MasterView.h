@@ -55,5 +55,16 @@ private:
 
     juce::Rectangle<float> loudArea, tpArea, plrArea, streamArea;
 
+    // Skin 1.7 (vista previa aprobada): displays naranjas, LEDs, ranura y la
+    // tabla de plataformas dentro de una visera cromada
+    void paintDecor (juce::Graphics&);
+    float k = 1.0f;
+    juce::Rectangle<float> loudTitle, bigDisplay, intLabel, intSub, marksRow, loudSlot, ticksRow, hintRect, roleLabelArea;
+    juce::Rectangle<float> statLabels[4], statDisplays[4];
+    juce::Rectangle<float> tpTitle, tpDisplay, clipsDisplay, tpLed, plrTitle, plrDisplay, plrLed, streamTitle, streamBezel, streamGlass;
+    juce::Image decor;
+    float decorScale = 0.0f;
+    bool decorDirty = true, decorMaster = true;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MasterView)
 };

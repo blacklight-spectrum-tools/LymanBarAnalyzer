@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.15)
-project(BarSpectrumAnalyzer VERSION 1.6.0)
+project(BarSpectrumAnalyzer VERSION 1.7.0)
 
 # --------------------------------------------------------------------------
 # JUCE viene como submodulo de git en ./JUCE
@@ -40,7 +40,25 @@ target_sources(BarSpectrumAnalyzer
         Source/PluginEditor.cpp
         Source/UI/SpectrumView.cpp
         Source/UI/PhaseView.cpp
-        Source/UI/MasterView.cpp)
+        Source/UI/MasterView.cpp
+        Source/UI/Skin.cpp)
+
+# Skin de la serie Blacklight (1.7): piezas del render y letras (OFL)
+juce_add_binary_data(LymanSkin SOURCES
+    assets/skin/chassis.jpg
+    assets/skin/btn_lit.png
+    assets/skin/btn_unlit.png
+    assets/skin/tab_lit.png
+    assets/skin/tab_unlit.png
+    assets/skin/display_blank.png
+    assets/skin/slider_thumb.png
+    assets/skin/bezel_tl.png
+    assets/skin/bezel_top.png
+    assets/skin/bezel_left.png
+    assets/skin/logo.png
+    assets/skin/SpaceGrotesk-700.ttf
+    assets/skin/SpaceMono-Regular.ttf
+    assets/skin/SpaceMono-Bold.ttf)
 
 target_compile_definitions(BarSpectrumAnalyzer
     PUBLIC
@@ -48,8 +66,13 @@ target_compile_definitions(BarSpectrumAnalyzer
         JUCE_USE_CURL=0
         JUCE_VST3_CAN_REPLACE_VST2=0)
 
+if(MSVC)
+    target_compile_options(BarSpectrumAnalyzer PRIVATE /utf-8)
+endif()
+
 target_link_libraries(BarSpectrumAnalyzer
     PRIVATE
+        LymanSkin
         juce::juce_audio_utils
         juce::juce_dsp
     PUBLIC

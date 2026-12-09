@@ -133,6 +133,17 @@ public:
     // nombre se guarda en el estado para volver a encontrarlo al abrir.
     std::atomic<int> ghostId { 0 };
 
+    // Hold "antes" (1.7): una captura de la grafica que se queda encima como
+    // linea tenue. Solo en memoria (mientras el proyecto esta abierto), nunca
+    // se guarda. La usa solo el editor (hilo de la interfaz).
+    struct BeforeCapture
+    {
+        bool valid = false, hasCurve = false;
+        std::array<float, 28> bars {};
+        std::vector<float> curve;
+    };
+    BeforeCapture before;
+
 private:
     juce::SharedResourcePointer<LymanLink> link;
     int linkId = 0;

@@ -26,6 +26,7 @@ private:
     void drawCorrelationMeter (juce::Graphics&, float correlation, bool signal);
     void drawLed (juce::Graphics&, juce::Rectangle<float> row, juce::Colour, const juce::String& text,
                   bool lit, float textSize);
+    void paintDecor (juce::Graphics&);
     void drawHold (juce::Graphics&);
     void drawLowEnd (juce::Graphics&);
     void drawBalance (juce::Graphics&);
@@ -58,6 +59,13 @@ private:
     juce::Rectangle<float> scopeArea, titleArea, valueArea, meterArea, ticksArea,
                            statusArea, holdArea, lowTitleArea, lowStatusArea,
                            balTitleArea, balMeterArea, balTicksArea, hintArea;
+
+    // Skin 1.7: goniometro en visera cromada, lecturas en displays naranjas
+    float k = 1.0f;
+    juce::Rectangle<float> bezel, glassArea, scaleTray, minLabel, minDisplay, maxLabel, maxDisplay, lowDisplay;
+    juce::Image decor;
+    float decorScale = 0.0f;
+    bool decorDirty = true;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PhaseView)
 };

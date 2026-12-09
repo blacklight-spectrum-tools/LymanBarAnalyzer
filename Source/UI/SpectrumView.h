@@ -15,6 +15,24 @@ public:
     void paintButton (juce::Graphics& g, bool highlighted, bool down) override;
 };
 
+/** Boton de TILT con clic derecho y doble clic (para "Custom"). */
+class TiltButton : public juce::TextButton
+{
+public:
+    std::function<void()> onRightClick, onDoubleClick;
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu() && onRightClick) { onRightClick(); return; }
+        juce::TextButton::mouseDown (e);
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu() && onRightClick) return;
+        juce::TextButton::mouseUp (e);
+    }
+    void mouseDoubleClick (const juce::MouseEvent&) override { if (onDoubleClick) onDoubleClick(); }
+};
+
 /**
     Pestana "Spectrum": barras por banda, linea de referencia de compresion,
     inclinacion (tilt), dB por encima de la referencia, peak hold por barra
@@ -88,8 +106,16 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> referenceAttachment;
 
     juce::Label tiltLabel;
-    std::array<juce::TextButton, 3> tiltButtons;
-    std::unique_ptr<juce::ParameterAttachment> tiltAttachment;
+    std::array<TiltButton, 4> tiltButtons;          // 0 / 3 dB / 4.5 dB / Custom
+    std::unique_ptr<juce::ParameterAttachment> tiltAttachment, tiltCustomAttachment;
+    int  tiltPresetShown = 0;
+    bool tiltCustomShown = false;
+    void refreshTiltButtons();
+    void setTiltCustom (bool on);
+    void showTiltEditor();
+    float currentTilt() const;                      // dB/oct que se dibujan
+    float pivotHz = 1000.0f;
+    int tiltEditorToken = 0;                        // pivote del tilt (Custom puede moverlo)
 
     juce::Label viewLabel;
     std::array<juce::TextButton, 2> viewButtons;
@@ -101,6 +127,26 @@ private:
 
     // Freeze: congela la grafica para estudiarla (los medidores siguen vivos)
     juce::TextButton freezeButton { "Freeze" };
+
+    // Hold "antes" (1.7): captura la grafica y la deja encima como linea
+    // tenue; la grafica en vivo es el "despues". Volumen igualado.
+    juce::TextButton holdButton { "Hold" };
+    float beforeOffsetDb = 0.0f;                    // ajuste de volumen (suavizado)
+    void toggleBefore();
+    void drawBefore (juce::Graphics&, float tilt, bool showBars);
+
+    // Skin 1.7: lo que no cambia (chasis, bandejas, visera, etiquetas) se
+    // dibuja una vez en una imagen y se reutiliza en cada cuadro
+    float k = 1.0f;
+    juce::Rectangle<float> screenBezel, meterBezel, glassArea, meterGlass;
+    juce::Rectangle<float> refLabelArea, peakLabelArea, lufsLabelArea, peakDisplay, lufsDisplay;
+    juce::Rectangle<float> tiltTray, viewTray, styleTray, tiltLabelArea, viewLabelArea, styleLabelArea;
+    juce::Image decor;
+    float decorScale = 0.0f;
+    bool decorDirty = true;
+    void paintDecor (juce::Graphics&);
+    // Letra de la grafica: crece con la ventana (nunca mas chica que en la 1.6)
+    float fs (float size) const;
     bool frozen = false;
     std::array<float, numBars> frozenBars {}, frozenSideBars {};
     std::array<bool, numBars>  frozenPhaseRisk {};

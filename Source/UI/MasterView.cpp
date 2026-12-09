@@ -2,6 +2,7 @@
 #include "../PluginProcessor.h"
 #include "../Palette.h"
 #include "BlacklightLookAndFeel.h"
+#include "Skin.h"
 
 namespace
 {
@@ -34,6 +35,8 @@ MasterView::MasterView (BarSpectrumAnalyzerAudioProcessor& p)
       level (p.getLevelMeter()),
       truePeak (p.getTruePeakMeter())
 {
+    setOpaque (true);
+    ThemeStyle::segment (resetButton);
     resetButton.onClick = [this]
     {
         level.requestLoudnessReset();
@@ -47,7 +50,7 @@ MasterView::MasterView (BarSpectrumAnalyzerAudioProcessor& p)
     roleLabel.setFont (juce::FontOptions (11.0f, juce::Font::bold));
     roleLabel.setJustificationType (juce::Justification::centredRight);
     ThemeStyle::dimLabel (roleLabel);
-    addAndMakeVisible (roleLabel);
+    addChildComponent (roleLabel);                 // 1.7: grabado en el metal (paintDecor)
 
     int index = 0;
     for (auto* b : { &roleAuto, &roleMaster, &roleChannel })
@@ -103,36 +106,120 @@ juce::String MasterView::formatTime (double seconds)
 
 void MasterView::resized()
 {
-    auto area = getLocalBounds().reduced (20, 14).toFloat();
+    // Medidas de la vista previa aprobada (render a 3x, ventana de 845 x 555)
+    k = Skin::scaleOf (*this);
+    decorDirty = true;
+    const float W = (float) getWidth(), H = (float) getHeight();
 
-    const float gap = 28.0f;
-    auto left = area.removeFromLeft ((area.getWidth() - gap) * 0.52f);
-    area.removeFromLeft (gap);
-    auto right = area;
+    // Izquierda: sonoridad
+    const float X = 36.7f * k, X2 = W * 0.533f;
+    const float LW = X2 - 30.0f * k - X;
+    loudTitle  = { X, 16.7f * k, LW, 12.0f * k };
+    bigDisplay = { X, 33.3f * k, 156.7f * k, 56.7f * k };
+    intLabel   = { X + 173.3f * k, 40.0f * k, LW - 173.3f * k, 14.0f * k };
+    intSub     = { X + 173.3f * k, 55.0f * k, LW - 173.3f * k, 13.0f * k };
+    marksRow   = { X, 102.0f * k, LW, 11.0f * k };
+    loudSlot   = { X, 116.0f * k, LW, 14.7f * k };
+    ticksRow   = { X, 134.0f * k, LW, 11.0f * k };
+    const float cw = (LW - 3.0f * 10.0f * k) / 4.0f;
+    for (int i = 0; i < 4; ++i)
+    {
+        statLabels[i]   = { X + (float) i * (cw + 10.0f * k), 158.0f * k, cw, 12.0f * k };
+        statDisplays[i] = { X + (float) i * (cw + 10.0f * k), 172.0f * k, cw, 28.0f * k };
+    }
+    hintRect = { X, 216.7f * k, LW, 40.0f * k };
 
-    loudArea = left;
-    resetButton.setBounds (juce::Rectangle<float> (loudArea.getX(), loudArea.getBottom() - 28.0f, 96.0f, 28.0f).toNearestInt());
+    // Abajo: Reset a la izquierda; "ON  Auto | Master | Channel" a la derecha
+    const float body = 25.3f * k, bh = body * 84.0f / 72.0f, by = H - 61.3f * k;
+    auto place = [&] (juce::Component& c, float x0, float w)
+    {
+        const float m = (bh - body) * 0.5f;
+        c.setBounds (juce::Rectangle<float> (x0 - m, by - m, w + 2.0f * m, bh).toNearestInt());
+    };
+    place (resetButton, X, 76.7f * k);
+    const float rx = W - 23.0f * k - 3.0f * 76.0f * k - 2.0f * 2.3f * k;
+    place (roleAuto,    rx, 76.0f * k);
+    place (roleMaster,  rx + 78.3f * k, 76.0f * k);
+    place (roleChannel, rx + 156.6f * k, 76.0f * k);
+    roleLabelArea = { rx - 46.0f * k, by, 38.0f * k, body };
+    if (hintRect.getBottom() > by - 8.0f * k)
+        hintRect = hintRect.withBottom (by - 8.0f * k);
 
-    tpArea     = right.removeFromTop (juce::jmin (112.0f, right.getHeight() * 0.3f));
-    right.removeFromTop (10.0f);
-    plrArea    = right.removeFromTop (juce::jmin (84.0f, right.getHeight() * 0.3f));
-    right.removeFromTop (12.0f);
+    // Derecha: True Peak, PLR y plataformas
+    const float RW = W - 25.0f * k - X2;
+    tpTitle      = { X2, 16.7f * k, RW, 12.0f * k };
+    tpDisplay    = { X2, 33.3f * k, 140.0f * k, 42.7f * k };
+    clipsDisplay = { X2 + RW - 40.0f * k, 33.3f * k, 40.0f * k, 42.7f * k };
+    tpLed        = juce::Rectangle<float>::leftTopRightBottom (X2 + 154.0f * k, 33.3f * k, clipsDisplay.getX() - 6.0f * k, 76.0f * k);
+    plrTitle     = { X2, 100.0f * k, RW, 12.0f * k };
+    plrDisplay   = { X2, 116.0f * k, 100.0f * k, 33.3f * k };
+    plrLed       = { X2 + 114.0f * k, 116.0f * k, RW - 114.0f * k, 33.3f * k };
+    streamTitle  = { X2, 170.7f * k, RW, 12.0f * k };
+    const float sTop = 185.3f * k;
+    streamBezel  = juce::Rectangle<float>::leftTopRightBottom (X2 - 3.3f * k, sTop, X2 + RW + 3.3f * k,
+                                                               juce::jmax (sTop + 60.0f * k, juce::jmin (sTop + 173.4f * k, by - 14.0f * k)));
+    streamGlass  = streamBezel.reduced (Skin::bezelRing (k));
 
-    // Abajo a la derecha: en que pista esta (Auto | Master | Channel)
-    auto roleRow = right.removeFromBottom (26.0f).toNearestInt();
-    right.removeFromBottom (8.0f);
-    const int segW = juce::jlimit (56, 104, (roleRow.getWidth() - 34) / 3);
-    for (auto* b : { &roleChannel, &roleMaster })
-        b->setBounds (roleRow.removeFromRight (segW));
-    roleAuto.setBounds (roleRow.removeFromRight (juce::jmin (roleRow.getWidth() - 30, segW + 30)));
-    roleLabel.setBounds (roleRow.removeFromRight (30));
+    loudArea = {}; tpArea = {}; plrArea = {}; streamArea = streamGlass.reduced (14.0f * k, 10.0f * k);
+}
 
-    streamArea = right;
+void MasterView::paintDecor (juce::Graphics& g)
+{
+    if (auto* parent = getParentComponent())
+        Skin::drawChassis (g, parent->getWidth(), parent->getHeight(), getPosition());
+
+    const auto title = Skin::grotesk (11.5f * k);
+    Skin::drawEngraved (g, "LOUDNESS  (LUFS)", loudTitle, title, Skin::text, juce::Justification::centredLeft);
+    Skin::drawDisplayBox (g, bigDisplay);
+    Skin::drawEngraved (g, "INTEGRATED", intLabel, Skin::grotesk (13.0f * k), Skin::text, juce::Justification::centredLeft);
+    const char* names[] = { "MOMENTARY", "SHORT-TERM", "LRA", "MAX S" };
+    for (int i = 0; i < 4; ++i)
+    {
+        Skin::drawEngraved (g, names[i], statLabels[i], Skin::grotesk (10.5f * k), Skin::textDim, juce::Justification::centredLeft);
+        Skin::drawDisplayBox (g, statDisplays[i]);
+    }
+    if (! hintRect.isEmpty() && hintRect.getHeight() >= 24.0f * k)
+    {
+        g.setColour (Skin::textDim);
+        g.setFont (Skin::mono (10.5f * k));
+        g.drawFittedText (decorMaster ? "Integrated is what streaming platforms use. Press Reset, then play "
+                                        "the song from start to end.  LRA: how much the volume moves between "
+                                        "soft and loud parts."
+                                      : "On a channel, LUFS tells how loud this element is. Compare it with "
+                                        "other channels (vocal vs. beat), not with streaming targets.  LRA: "
+                                        "how much its volume moves.",
+                          hintRect.toNearestInt(), juce::Justification::topLeft, 3, 0.9f);
+    }
+
+    Skin::drawEngraved (g, "TRUE PEAK  (max)", tpTitle, title, Skin::text, juce::Justification::centredLeft);
+    Skin::drawEngraved (g, "CLIPS", tpTitle, Skin::grotesk (10.5f * k), Skin::textDim, juce::Justification::centredRight);
+    Skin::drawDisplayBox (g, tpDisplay);
+    Skin::drawDisplayBox (g, clipsDisplay);
+    Skin::drawEngraved (g, "PLR  (dynamics: True Peak - Integrated)", plrTitle, title, Skin::text, juce::Justification::centredLeft);
+    Skin::drawDisplayBox (g, plrDisplay);
+    Skin::drawEngraved (g, decorMaster ? "STREAMING  (what each platform does)" : "CHANNEL", streamTitle, title, Skin::text,
+                        juce::Justification::centredLeft);
+    Skin::drawBezel (g, streamBezel, k);
+    Skin::drawEngraved (g, "ON", roleLabelArea, Skin::grotesk (10.5f * k), Skin::textDim, juce::Justification::centredRight);
 }
 
 void MasterView::paint (juce::Graphics& g)
 {
-    g.fillAll (Palette::background);
+    const float phys = Skin::physicalScale (g);
+    if (decorDirty || ! decor.isValid() || decorScale != phys || decorMaster != master)
+    {
+        decorMaster = master;
+        decor = juce::Image (juce::Image::RGB, juce::jmax (1, juce::roundToInt ((float) getWidth() * phys)),
+                             juce::jmax (1, juce::roundToInt ((float) getHeight() * phys)), true);
+        juce::Graphics dg (decor);
+        dg.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        dg.addTransform (juce::AffineTransform::scale (phys));
+        paintDecor (dg);
+        decorScale = phys;
+        decorDirty = false;
+    }
+    g.drawImageTransformed (decor, juce::AffineTransform::scale (1.0f / phys));
+
     drawLoudness (g);
     drawTruePeak (g);
     drawPlr (g);
@@ -142,190 +229,125 @@ void MasterView::paint (juce::Graphics& g)
 
 void MasterView::drawLed (juce::Graphics& g, juce::Rectangle<float> row, juce::Colour c, const juce::String& text)
 {
-    auto dot = row.removeFromLeft (row.getHeight()).reduced (row.getHeight() * 0.22f);
-    g.setColour (c.withAlpha (0.25f));
-    g.fillEllipse (dot.expanded (3.0f));
-    g.setColour (c);
-    g.fillEllipse (dot);
-    row.removeFromLeft (8.0f);
-    g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-    g.drawFittedText (text, row.toNearestInt(), juce::Justification::centredLeft, 1);
+    // row: zona a la derecha de un display; LED + texto (y una segunda linea si la hay)
+    const float r = 5.6f * k;
+    Skin::drawLed (g, { row.getX() + r + 2.0f * k, row.getCentreY() }, r, c, c != Palette::idle);
+    auto t = row.withTrimmedLeft (2.0f * r + 10.0f * k);
+    g.setColour (c == Palette::idle ? Skin::textDim : c);
+    g.setFont (Skin::grotesk (13.5f * k));
+    g.drawFittedText (text, t.toNearestInt(), juce::Justification::centredLeft, 2, 0.8f);
+}
+
+namespace
+{
+    void displayText (juce::Graphics& g, juce::Rectangle<float> box, const juce::String& t, float size = 0.78f,
+                      juce::Justification j = juce::Justification::centredRight)
+    {
+        auto f = Skin::monoBold (box.getHeight() * size);
+        const float maxW = box.getWidth() - box.getHeight() * 0.5f;
+        const float w = juce::GlyphArrangement::getStringWidth (f, t);
+        if (w > maxW && w > 0.0f)
+            f = Skin::monoBold (box.getHeight() * size * juce::jmax (0.5f, maxW / w));
+        Skin::drawGlowText (g, t, box.reduced (box.getHeight() * 0.28f, 0.0f), f, Skin::orange, j,
+                            juce::jmax (0.8f, box.getHeight() * 0.035f));
+    }
 }
 
 void MasterView::drawLoudness (juce::Graphics& g)
 {
-    auto a = loudArea;
-    const float I       = level.getLufsIntegrated();
-    const double secs   = level.getIntegratedSeconds();
-    const bool  hasI    = I > -69.9f;
+    const float I     = level.getLufsIntegrated();
+    const double secs = level.getIntegratedSeconds();
+    const bool  hasI  = I > -69.9f;
 
-    g.setColour (Palette::textDim);
-    g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.06f));
-    g.drawText ("LOUDNESS  (LUFS)", a.removeFromTop (16.0f), juce::Justification::centredLeft);
-    a.removeFromTop (4.0f);
+    displayText (g, bigDisplay, formatLufs (I));
+    g.setColour (Skin::textDim);
+    g.setFont (Skin::mono (11.0f * k));
+    g.drawText ((master ? "whole song  " : "since reset  ") + formatTime (secs), intSub, juce::Justification::centredLeft);
 
-    // Integrado, grande
-    auto bigRow = a.removeFromTop (54.0f);
-    g.setColour (hasI ? Palette::text : Palette::idle);
-    g.setFont (juce::FontOptions (46.0f, juce::Font::bold));
-    g.drawText (formatLufs (I), bigRow.removeFromLeft (150.0f), juce::Justification::centredLeft);
-    g.setColour (Palette::textDim);
-    g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-    g.drawText ("INTEGRATED", bigRow.removeFromTop (26.0f), juce::Justification::bottomLeft);
-    g.setFont (juce::FontOptions (12.0f));
-    g.drawText ((master ? "whole song  " : "since reset  ") + formatTime (secs), bigRow, juce::Justification::topLeft);
-
-    // Escala con los objetivos de las plataformas
-    a.removeFromTop (16.0f);
-    auto marks = a.removeFromTop (14.0f);
-    auto bar   = a.removeFromTop (14.0f);
-    auto ticks = a.removeFromTop (16.0f);
-    auto xFor  = [&] (float v) { return juce::jmap (juce::jlimit (scaleMin, scaleMax, v), scaleMin, scaleMax, bar.getX(), bar.getRight()); };
-
-    g.setColour (Palette::panel);
-    g.fillRoundedRectangle (bar, 3.0f);
-
-    // Zona "objetivo de streaming" (-16 a -14): solo tiene sentido en el master
+    // Ranura -24..-6 con los objetivos de las plataformas
+    auto t = [] (float v) { return (juce::jlimit (scaleMin, scaleMax, v) - scaleMin) / (scaleMax - scaleMin); };
+    const float in = juce::jmax (1.5f, loudSlot.getHeight() * 0.14f);
+    auto xFor = [&] (float v) { return loudSlot.getX() + in + t (v) * (loudSlot.getWidth() - 2.0f * in); };
+    std::vector<Skin::Zone> zones;
     if (master)
-    {
-        g.setColour (Palette::ok.withAlpha (0.22f));
-        g.fillRect (juce::Rectangle<float>::leftTopRightBottom (xFor (-16.0f), bar.getY(), xFor (-14.0f), bar.getBottom()));
-    }
-
-    g.setFont (juce::FontOptions (10.0f));
-    for (float t = scaleMin; t <= scaleMax + 0.01f; t += 2.0f)
-    {
-        g.setColour (Palette::textDim);
-        auto r = juce::Rectangle<float> (xFor (t) - 16.0f, ticks.getY(), 32.0f, ticks.getHeight());
-        if (r.getX() < bar.getX())         r.setX (bar.getX());
-        if (r.getRight() > bar.getRight()) r.setX (bar.getRight() - r.getWidth());
-        const auto just = t <= scaleMin ? juce::Justification::centredLeft
-                        : (t >= scaleMax ? juce::Justification::centredRight : juce::Justification::centred);
-        g.drawText (juce::String ((int) t), r, just);
-    }
-    g.setColour (Palette::textDim);
-    if (master)
-    {
-        g.drawText ("Apple -16", juce::Rectangle<float> (xFor (-16.0f) - 60.0f, marks.getY(), 58.0f, marks.getHeight()), juce::Justification::centredRight);
-        g.drawText ("-14 Spotify / YouTube", juce::Rectangle<float> (xFor (-14.0f) + 2.0f, marks.getY(), 130.0f, marks.getHeight()), juce::Justification::centredLeft);
-    }
+        zones.push_back ({ t (-16.0f), t (-14.0f), Palette::ok });
+    Skin::drawSlot (g, loudSlot, zones, hasI ? t (I) : -1.0f, master ? std::vector<float> { t (-16.0f), t (-14.0f) } : std::vector<float> {});
 
     const float S = level.getLufsShort();
-    if (S > scaleMin - 10.0f && S > -69.9f)
+    if (S > -69.9f)
     {
-        g.setColour (Palette::textDim);
-        g.fillRect (xFor (S) - 1.0f, bar.getY() - 2.0f, 2.0f, bar.getHeight() + 4.0f);
-    }
-    if (hasI)
-    {
-        g.setColour (Palette::barOver);
-        g.fillRect (xFor (I) - 2.0f, bar.getY() - 4.0f, 4.0f, bar.getHeight() + 8.0f);
+        g.setColour (Skin::textDim);
+        g.fillRect (xFor (S) - 0.75f * k, loudSlot.getY() + in, 1.5f * k, loudSlot.getHeight() - 2.0f * in);
     }
 
-    // Valores secundarios
-    a.removeFromTop (16.0f);
-    struct Item { const char* label; juce::String value; };
-    const Item items[] = {
-        { "MOMENTARY",  formatLufs (level.getLufsMomentary()) },
-        { "SHORT-TERM", formatLufs (S) },
-        { "LRA",        hasI && secs >= 3.0 ? juce::String (level.getLoudnessRange(), 1) + " LU" : juce::String ("--") },
-        { "MAX S",      formatLufs (level.getMaxShort()) },
+    g.setFont (Skin::mono (11.0f * k));
+    g.setColour (Skin::textDim);
+    for (float v = scaleMin; v <= scaleMax + 0.01f; v += 2.0f)
+    {
+        auto r = juce::Rectangle<float> (xFor (v) - 16.0f * k, ticksRow.getY(), 32.0f * k, ticksRow.getHeight());
+        const auto just = v <= scaleMin ? juce::Justification::centredLeft
+                        : (v >= scaleMax ? juce::Justification::centredRight : juce::Justification::centred);
+        if (v <= scaleMin) r.setX (loudSlot.getX());
+        if (v >= scaleMax) r.setX (loudSlot.getRight() - r.getWidth());
+        g.drawText (juce::String ((int) v), r, just);
+    }
+    if (master)
+    {
+        g.drawText ("Apple -16", juce::Rectangle<float> (xFor (-16.0f) - 80.0f * k, marksRow.getY(), 78.0f * k, marksRow.getHeight()),
+                    juce::Justification::centredRight);
+        g.drawText ("-14 Spotify / YouTube", juce::Rectangle<float> (xFor (-14.0f) + 3.0f * k, marksRow.getY(), 160.0f * k, marksRow.getHeight()),
+                    juce::Justification::centredLeft);
+    }
+
+    const juce::String values[] = {
+        formatLufs (level.getLufsMomentary()),
+        formatLufs (S),
+        hasI && secs >= 3.0 ? juce::String (level.getLoudnessRange(), 1) + " LU" : juce::String ("--"),
+        formatLufs (level.getMaxShort())
     };
-    auto statRow = a.removeFromTop (42.0f);
-    const float w = statRow.getWidth() / 4.0f;
-    for (const auto& it : items)
-    {
-        auto cell = statRow.removeFromLeft (w);
-        g.setColour (Palette::textDim);
-        g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
-        g.drawText (it.label, cell.removeFromTop (16.0f), juce::Justification::centredLeft);
-        g.setColour (Palette::text);
-        g.setFont (juce::FontOptions (18.0f, juce::Font::bold));
-        g.drawText (it.value, cell, juce::Justification::centredLeft);
-    }
-
-    // Ayuda (si cabe, arriba del boton de reinicio)
-    a.removeFromTop (12.0f);
-    auto hint = a.withTrimmedBottom (36.0f);
-    if (hint.getHeight() >= 30.0f)
-    {
-        g.setColour (Palette::textDim);
-        g.setFont (juce::FontOptions (11.5f));
-        g.drawFittedText (master ? "Integrated is what streaming platforms use. Press Reset, then play "
-                                   "the song from start to end.  LRA: how much the volume moves between "
-                                   "soft and loud parts."
-                                 : "On a channel, LUFS tells how loud this element is. Compare it with "
-                                   "other channels (vocal vs. beat), not with streaming targets.  LRA: "
-                                   "how much its volume moves.",
-                          hint.removeFromTop (juce::jmin (hint.getHeight(), 48.0f)).toNearestInt(),
-                          juce::Justification::topLeft, 3);
-    }
+    for (int i = 0; i < 4; ++i)
+        displayText (g, statDisplays[i], values[i]);
 }
 
 void MasterView::drawTruePeak (juce::Graphics& g)
 {
-    auto a = tpArea;
     const float tp = truePeak.getMaxDb();
     const bool has = tp > -99.0f;
-
-    g.setColour (Palette::textDim);
-    g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.06f));
-    g.drawText ("TRUE PEAK  (max)", a.removeFromTop (16.0f), juce::Justification::centredLeft);
-    a.removeFromTop (2.0f);
-
-    auto row = a.removeFromTop (40.0f);
-    g.setColour (has ? tpColour (tp, master) : Palette::idle);
-    g.setFont (juce::FontOptions (32.0f, juce::Font::bold));
-    g.drawText (has ? (tp > 0.0f ? "+" : "") + juce::String (tp, 1) + " dBTP" : juce::String ("--"), row, juce::Justification::centredLeft);
+    displayText (g, tpDisplay, has ? (tp > 0.0f ? "+" : "") + juce::String (tp, 1) + " dBTP" : juce::String ("--"), 0.62f);
 
     const int clips = truePeak.getClipCount();
-    g.setColour (clips > 0 ? Palette::danger : Palette::textDim);
-    g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-    g.drawText ("Clips: " + juce::String (clips), row, juce::Justification::centredRight);
+    displayText (g, clipsDisplay, juce::String (clips), 0.62f, juce::Justification::centred);
 
-    a.removeFromTop (4.0f);
-    auto led = a.removeFromTop (24.0f);
-    if (! has)                      drawLed (g, led, Palette::idle,   "No signal");
-    else if (master && tp > 0.0f)   drawLed (g, led, Palette::danger, "Clipping - lower the limiter ceiling");
-    else if (master && tp > -1.0f)  drawLed (g, led, Palette::warn,   "Above -1 dBTP - may distort on streaming");
-    else if (master)                drawLed (g, led, Palette::ok,     "Safe for streaming (below -1 dBTP)");
-    else if (tp > 0.0f)             drawLed (g, led, Palette::danger, "Over 0 dB - lower this channel");
-    else if (tp > -3.0f)            drawLed (g, led, Palette::warn,   "Little headroom on this channel");
-    else                            drawLed (g, led, Palette::ok,     "Headroom OK on this channel");
+    if (! has)                      drawLed (g, tpLed, Palette::idle,   "No signal");
+    else if (master && tp > 0.0f)   drawLed (g, tpLed, Palette::danger, "Clipping - lower the limiter ceiling");
+    else if (master && tp > -1.0f)  drawLed (g, tpLed, Palette::warn,   "Above -1 dBTP - may distort on streaming");
+    else if (master)                drawLed (g, tpLed, Palette::ok,     "Safe for streaming (below -1 dBTP)");
+    else if (tp > 0.0f)             drawLed (g, tpLed, Palette::danger, "Over 0 dB - lower this channel");
+    else if (tp > -3.0f)            drawLed (g, tpLed, Palette::warn,   "Little headroom on this channel");
+    else                            drawLed (g, tpLed, Palette::ok,     "Headroom OK on this channel");
+    juce::ignoreUnused (tpColour);
 }
 
 void MasterView::drawPlr (juce::Graphics& g)
 {
-    auto a = plrArea;
     const float I  = level.getLufsIntegrated();
     const float tp = truePeak.getMaxDb();
     const bool  ok = I > -69.9f && tp > -99.0f && level.getIntegratedSeconds() >= 3.0;
     const float plr = tp - I;
 
-    g.setColour (Palette::textDim);
-    g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.06f));
-    g.drawText ("PLR  (dynamics: True Peak - Integrated)", a.removeFromTop (16.0f), juce::Justification::centredLeft);
-    a.removeFromTop (2.0f);
+    displayText (g, plrDisplay, ok ? juce::String (plr, 1) + " dB" : juce::String ("--"), 0.7f);
 
-    auto row = a.removeFromTop (30.0f);
-    g.setColour (ok ? Palette::text : Palette::idle);
-    g.setFont (juce::FontOptions (24.0f, juce::Font::bold));
-    g.drawText (ok ? juce::String (plr, 1) + " dB" : juce::String ("--"), row, juce::Justification::centredLeft);
-
-    a.removeFromTop (2.0f);
-    auto led = a.removeFromTop (24.0f);
-    if (! ok)             drawLed (g, led, Palette::idle,   "Play a few seconds");
+    if (! ok)             drawLed (g, plrLed, Palette::idle,   "Play a few seconds");
     else if (! master)
     {
         // En un canal no hay "bueno" o "malo": un bajo denso esta bien.
-        // Solo se describe, con el color neutro de la paleta.
-        drawLed (g, led, Palette::barNormal, plr >= 12.0f ? "Very dynamic (lots of transients)"
-                                           : plr >= 7.0f  ? "Moderately compressed"
-                                                          : "Very dense (heavily compressed)");
+        drawLed (g, plrLed, Skin::lav, plr >= 12.0f ? "Very dynamic (lots of transients)"
+                                     : plr >= 7.0f  ? "Moderately compressed"
+                                                    : "Very dense (heavily compressed)");
     }
-    else if (plr >= 9.0f) drawLed (g, led, Palette::ok,     "Healthy dynamics");
-    else if (plr >= 7.0f) drawLed (g, led, Palette::warn,   "Dense - check the punch");
-    else                  drawLed (g, led, Palette::danger, "Over-compressed - little punch left");
+    else if (plr >= 9.0f) drawLed (g, plrLed, Palette::ok,     "Healthy dynamics");
+    else if (plr >= 7.0f) drawLed (g, plrLed, Palette::warn,   "Dense - check the punch");
+    else                  drawLed (g, plrLed, Palette::danger, "Over-compressed - little punch left");
 }
 
 void MasterView::drawStreaming (juce::Graphics& g)
@@ -335,33 +357,36 @@ void MasterView::drawStreaming (juce::Graphics& g)
     const float tp = truePeak.getMaxDb();
     const bool  hasI = I > -69.9f && level.getIntegratedSeconds() >= 3.0;
 
-    g.setColour (Palette::textDim);
-    g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.06f));
-    g.drawText ("STREAMING  (what each platform does)", a.removeFromTop (16.0f), juce::Justification::centredLeft);
-    a.removeFromTop (4.0f);
-
     const int count = (int) std::size (platforms);
-    const float rowH = juce::jlimit (16.0f, 22.0f, a.getHeight() / (float) count);
+    const float rowH = juce::jmin (27.3f * k, a.getHeight() / (float) count) - 0.01f;
+    int rowIndex = 0;
 
     for (const auto& pl : platforms)
     {
         if (a.getHeight() < rowH) break;
         auto row = a.removeFromTop (rowH);
-        g.setFont (juce::FontOptions (12.0f));
-        g.setColour (Palette::text);
-        g.drawText (pl.name, row.removeFromLeft (112.0f), juce::Justification::centredLeft);
-        g.setColour (Palette::textDim);
-        g.drawText (juce::String ((int) pl.target), row.removeFromLeft (34.0f), juce::Justification::centredLeft);
+        if (rowIndex++ > 0)
+        {
+            g.setColour (juce::Colour (0xff3C365A));
+            g.fillRect (row.getX(), row.getY(), row.getWidth(), juce::jmax (1.0f, 0.4f * k));
+        }
+        g.setFont (Skin::grotesk (12.5f * k));
+        g.setColour (juce::Colour (214, 204, 236));
+        g.drawText (pl.name, row.removeFromLeft (110.0f * k), juce::Justification::centredLeft);
+        g.setFont (Skin::monoBold (12.5f * k));
+        g.setColour (Skin::orange);
+        g.drawText (juce::String ((int) pl.target), row.removeFromLeft (40.0f * k), juce::Justification::centredLeft);
+        g.setFont (Skin::mono (11.5f * k));
 
         juce::String text = "--";
-        juce::Colour colour = Palette::textDim;
+        juce::Colour colour = juce::Colour (150, 140, 172);
         if (hasI)
         {
             const float diff = pl.target - I;   // negativo: te bajan
             if (diff < -0.05f)
             {
                 text   = "turned down " + juce::String (diff, 1) + " dB";
-                colour = diff < -4.0f ? Palette::warn : Palette::text;
+                colour = diff < -4.0f ? Palette::warn : juce::Colour (226, 218, 240);
             }
             else if (diff <= 0.05f)
             {
@@ -388,7 +413,7 @@ void MasterView::drawStreaming (juce::Graphics& g)
             }
         }
         g.setColour (colour);
-        g.drawFittedText (text, row.toNearestInt(), juce::Justification::centredLeft, 1);
+        g.drawFittedText (text, row.toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
     }
 }
 
@@ -396,14 +421,15 @@ void MasterView::drawChannel (juce::Graphics& g)
 {
     auto a = streamArea;
 
-    g.setColour (Palette::textDim);
-    g.setFont (juce::FontOptions (11.0f, juce::Font::bold).withKerningFactor (0.06f));
-    const auto title = trackName.isNotEmpty() ? "CHANNEL  (" + trackName.toUpperCase() + ")" : juce::String ("CHANNEL");
-    g.drawFittedText (title, a.removeFromTop (16.0f).toNearestInt(), juce::Justification::centredLeft, 1);
-    a.removeFromTop (6.0f);
-
-    g.setColour (Palette::text);
-    g.setFont (juce::FontOptions (12.0f));
+    if (trackName.isNotEmpty())
+    {
+        g.setColour (Skin::orange);
+        g.setFont (Skin::monoBold (12.5f * k));
+        g.drawFittedText (trackName.toUpperCase(), a.removeFromTop (18.0f * k).toNearestInt(), juce::Justification::centredLeft, 1);
+        a.removeFromTop (6.0f * k);
+    }
+    g.setColour (juce::Colour (214, 204, 236));
+    g.setFont (Skin::mono (11.5f * k));
     g.drawFittedText ("Streaming platforms measure the whole song, so their table only "
                       "shows on the master.\n\n"
                       "Here: compare LUFS between channels to balance them, and keep a few "

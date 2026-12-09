@@ -1,4 +1,5 @@
 #include "SpectrumView.h"
+#include "Skin.h"
 #include "../PluginProcessor.h"
 #include "../Palette.h"
 #include "BlacklightLookAndFeel.h"
@@ -11,7 +12,7 @@
 namespace
 {
     constexpr float tiltSlopes[] = { 0.0f, 3.0f, 4.5f };   // dB por octava, pivote 1 kHz
-    const char* const tiltNames[] = { "0", "3 dB", "4.5 dB" };
+    const char* const tiltNames[] = { "0", "3 dB", "4.5 dB", "Custom" };
     const char* const viewNames[] = { "Sum", "M/S" };
     const char* const styleNames[] = { "Bars", "Curve" };
 
@@ -33,6 +34,8 @@ SpectrumView::SpectrumView (BarSpectrumAnalyzerAudioProcessor& p)
     frozenCurveMid.assign  ((size_t) BarSpectrumAnalyzerAudioProcessor::numCurvePoints, -100.0f);
     frozenCurveSide.assign ((size_t) BarSpectrumAnalyzerAudioProcessor::numCurvePoints, -100.0f);
 
+    setOpaque (true);                                  // dibuja su parte del chasis
+    referenceSlider.getProperties().set ("blkSkin", true);
     referenceSlider.setSliderStyle (juce::Slider::LinearHorizontal);
     referenceSlider.setRange (-60.0, 0.0, 0.1);
     referenceSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 22);
@@ -52,20 +55,48 @@ SpectrumView::SpectrumView (BarSpectrumAnalyzerAudioProcessor& p)
     tiltLabel.setJustificationType (juce::Justification::centredLeft);
     addAndMakeVisible (tiltLabel);
 
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         auto& b = tiltButtons[(size_t) i];
         b.setButtonText (tiltNames[i]);
-        styleSegment (b, i, 3);
-        b.onClick = [this, i] { if (tiltAttachment != nullptr) tiltAttachment->setValueAsCompleteGesture ((float) i); };
+        styleSegment (b, i, 4);
+        if (i < 3)
+            b.onClick = [this, i]
+            {
+                setTiltCustom (false);
+                if (tiltAttachment != nullptr) tiltAttachment->setValueAsCompleteGesture ((float) i);
+            };
+        else
+            b.onClick = [this]
+            {
+                if (! tiltCustomShown) { setTiltCustom (true); return; }
+                // Ya estaba en Custom: abre el editor (tras el tiempo de doble clic,
+                // porque doble clic = regresar al preset)
+                const int token = ++tiltEditorToken;
+                juce::Component::SafePointer<SpectrumView> safe (this);
+                juce::Timer::callAfterDelay (juce::MouseEvent::getDoubleClickTimeout() + 30, [safe, token]
+                {
+                    if (safe != nullptr && safe->tiltEditorToken == token)
+                        safe->showTiltEditor();
+                });
+            };
+        b.onRightClick = [this] { setTiltCustom (true); showTiltEditor(); };
+        if (i == 3)
+            b.onDoubleClick = [this] { ++tiltEditorToken; setTiltCustom (false); };
         addAndMakeVisible (b);
     }
 
     if (auto* tiltParam = audioProcessor.apvts.getParameter ("tilt"))
     {
         tiltAttachment = std::make_unique<juce::ParameterAttachment> (
-            *tiltParam, [this] (float v) { setTiltButtons ((int) std::round (v)); });
+            *tiltParam, [this] (float v) { tiltPresetShown = (int) std::round (v); refreshTiltButtons(); });
         tiltAttachment->sendInitialUpdate();
+    }
+    if (auto* customParam = audioProcessor.apvts.getParameter ("tiltCustom"))
+    {
+        tiltCustomAttachment = std::make_unique<juce::ParameterAttachment> (
+            *customParam, [this] (float v) { tiltCustomShown = v > 0.5f; refreshTiltButtons(); });
+        tiltCustomAttachment->sendInitialUpdate();
     }
 
     // Vista: Sum (solo Mid, como siempre) o M/S (Mid + Side superpuestos)
@@ -119,6 +150,13 @@ SpectrumView::SpectrumView (BarSpectrumAnalyzerAudioProcessor& p)
     freezeButton.onClick = [this] { setFrozen (! frozen); };
     addAndMakeVisible (freezeButton);
 
+    styleSegment (holdButton, 0, 1);
+    holdButton.setTooltip ("Hold: capture the graph as \"before\" and keep it as a faint line. "
+                           "Change your mix and compare: the live graph is the \"after\". "
+                           "The capture is level-matched to the live signal. Click again to clear.");
+    holdButton.onClick = [this] { toggleBefore(); };
+    addAndMakeVisible (holdButton);
+
     // Guide: zonas por instrumento (se prende y apaga; no estorba si no se usa)
     styleSegment (guideButton, 0, 1);
     guideButton.setTooltip ("Guide: show instrument zones above the graph (what each zone does, "
@@ -137,6 +175,10 @@ SpectrumView::SpectrumView (BarSpectrumAnalyzerAudioProcessor& p)
     instrumentButton.setTooltip ("Guide zones for this instrument. Click to change.");
     instrumentButton.onClick = [this] { showInstrumentMenu(); };
     addChildComponent (instrumentButton);
+
+    // Skin 1.7: las etiquetas van grabadas en el metal (se dibujan en paintDecor)
+    for (auto* l : { &referenceLabel, &tiltLabel, &viewLabel, &styleLabel })
+        l->setVisible (false);
 
     const auto& state = audioProcessor.apvts.state;
     guideChoice = juce::jlimit (0, GuideZones::numInstruments, (int) state.getProperty ("guideInstrument", 0));
@@ -265,31 +307,59 @@ juce::String SpectrumView::noteName (float hz)
 
 void GearButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
 {
-    auto r = getLocalBounds().toFloat().reduced (3.0f);
-    const auto c = r.getCentre();
-    const float outer = juce::jmin (r.getWidth(), r.getHeight()) * 0.5f;
+    // Skin 1.7 (opcion "A+" aprobada): engrane suelto + "SETTINGS" grabado.
+    // Reposo: gris tenue. Mouse encima: se encienden con halo lavanda.
+    // Clic: se hunde un poco y se pone morado. Todo el boton es zona de clic.
+    const float k = Skin::scaleOf (*this);
+    auto r = getLocalBounds().toFloat();
+    const float dy = down ? 0.7f * k : 0.0f;
+    const float outer = 10.7f * k;
+    const juce::Point<float> c (r.getX() + outer + 1.0f, r.getCentreY() + dy);
     const float inner = outer * 0.74f;
     constexpr int teeth = 8;
 
     juce::Path gear;
-    for (int k = 0; k < teeth; ++k)
+    for (int t = 0; t < teeth; ++t)
     {
-        const float a  = juce::MathConstants<float>::twoPi * (float) k / (float) teeth;
+        const float a  = juce::MathConstants<float>::twoPi * (float) t / (float) teeth;
         const float hw = juce::MathConstants<float>::pi / (float) teeth;
         const float angles[] = { a - hw * 0.45f, a + hw * 0.45f, a + hw * 0.75f, a + 2.0f * hw - hw * 0.75f };
         const float radii[]  = { outer, outer, inner, inner };
         for (int i = 0; i < 4; ++i)
         {
             const juce::Point<float> pt (c.x + radii[i] * std::sin (angles[i]), c.y - radii[i] * std::cos (angles[i]));
-            if (k == 0 && i == 0) gear.startNewSubPath (pt); else gear.lineTo (pt);
+            if (t == 0 && i == 0) gear.startNewSubPath (pt); else gear.lineTo (pt);
         }
     }
     gear.closeSubPath();
     gear.addEllipse (c.x - outer * 0.32f, c.y - outer * 0.32f, outer * 0.64f, outer * 0.64f);
     gear.setUsingNonZeroWinding (false);
 
-    g.setColour (down ? Palette::barOver : highlighted ? Palette::text : Palette::textDim);
+    const auto colour = down ? juce::Colour (176, 160, 214) : highlighted ? juce::Colour (240, 232, 255) : juce::Colour (165, 155, 180);
+    auto textArea = r.withLeft (c.x + outer + 5.0f * k).translated (0.0f, dy);
+    const auto font = Skin::grotesk (10.6f * k);
+
+    if (highlighted && ! down)
+    {
+        juce::DropShadow glow (Skin::lav.withAlpha (0.9f), juce::roundToInt (7.0f * k), {});
+        glow.drawForPath (g, gear);
+        glow.drawForPath (g, gear);
+        g.setFont (font);
+        g.setColour (Skin::lav.withAlpha (0.25f));
+        for (int i = 0; i < 6; ++i)
+        {
+            const float a = juce::MathConstants<float>::twoPi * (float) i / 6.0f;
+            g.drawText ("SETTINGS", textArea.translated (1.6f * k * std::cos (a), 1.6f * k * std::sin (a)), juce::Justification::centredLeft, false);
+        }
+    }
+
+    // Sombra (relieve) y engrane
+    g.setColour (juce::Colours::black.withAlpha (0.55f));
+    g.fillPath (gear, juce::AffineTransform::translation (0.0f, 1.0f * k));
+    g.setColour (colour);
     g.fillPath (gear);
+
+    Skin::drawEngraved (g, "SETTINGS", textArea, font, colour, juce::Justification::centredLeft);
 }
 
 namespace
@@ -423,10 +493,142 @@ void SpectrumView::setViewButtons (int index)
 
 SpectrumView::~SpectrumView() = default;
 
+float SpectrumView::fs (float size) const { return Palette::fs (size) * juce::jmax (1.0f, k); }
+
 void SpectrumView::setTiltButtons (int index)
 {
+    tiltPresetShown = index;
+    refreshTiltButtons();
+}
+
+void SpectrumView::refreshTiltButtons()
+{
     for (int i = 0; i < 3; ++i)
-        tiltButtons[(size_t) i].setToggleState (i == index, juce::dontSendNotification);
+        tiltButtons[(size_t) i].setToggleState (! tiltCustomShown && i == tiltPresetShown, juce::dontSendNotification);
+    tiltButtons[3].setToggleState (tiltCustomShown, juce::dontSendNotification);
+
+    const float slope = audioProcessor.apvts.getRawParameterValue ("tiltSlope")->load();
+    const float pivot = audioProcessor.apvts.getRawParameterValue ("tiltPivot")->load();
+    tiltButtons[3].setTooltip ("Custom tilt (for experts): " + juce::String (slope, 1) + " dB/oct, pivot "
+                               + (pivot >= 1000.0f ? juce::String (pivot / 1000.0f, 1) + " kHz" : juce::String (juce::roundToInt (pivot)) + " Hz")
+                               + ". Click again (or right-click TILT) to edit. Double-click to go back to the preset.");
+    repaint();
+}
+
+float SpectrumView::currentTilt() const
+{
+    if (audioProcessor.apvts.getRawParameterValue ("tiltCustom")->load() > 0.5f)
+        return audioProcessor.apvts.getRawParameterValue ("tiltSlope")->load();
+    return tiltSlopes[juce::jlimit (0, 2, (int) std::round (audioProcessor.apvts.getRawParameterValue ("tilt")->load()))];
+}
+
+namespace
+{
+    // Ultimo Custom usado: sirve de predeterminado en instancias nuevas
+    void loadCustomDefault (float& slope, float& pivot)
+    {
+        juce::PropertiesFile file (Palette::settingsOptions());
+        slope = (float) file.getDoubleValue ("customTiltSlope", 4.5);
+        pivot = (float) file.getDoubleValue ("customTiltPivot", 1000.0);
+    }
+
+    void saveCustomDefault (float slope, float pivot)
+    {
+        juce::PropertiesFile file (Palette::settingsOptions());
+        file.setValue ("customTiltSlope", slope);
+        file.setValue ("customTiltPivot", pivot);
+        file.saveIfNeeded();
+    }
+
+    void setParam (juce::AudioProcessorValueTreeState& apvts, const char* id, float value)
+    {
+        if (auto* p = apvts.getParameter (id))
+        {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (p->convertTo0to1 (value));
+            p->endChangeGesture();
+        }
+    }
+
+    /** Editor de la pendiente manual: dB/oct y pivote. */
+    class TiltEditor : public juce::Component
+    {
+    public:
+        TiltEditor (juce::AudioProcessorValueTreeState& s, juce::LookAndFeel& lnf) : apvts (s)
+        {
+            // El LookAndFeel del plugin antes de crear las cajitas de valor
+            // (asi salen como displays naranjas y no como cajas blancas)
+            setLookAndFeel (&lnf);
+            for (auto* sl : { &slope, &pivot })
+            {
+                addAndMakeVisible (*sl);
+                sl->getProperties().set ("blkSkin", true);
+                sl->setSliderStyle (juce::Slider::LinearHorizontal);
+                sl->setTextBoxStyle (juce::Slider::TextBoxRight, false, 96, 34);
+                sl->lookAndFeelChanged();
+            }
+            slopeAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "tiltSlope", slope);
+            pivotAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "tiltPivot", pivot);
+            slope.setTextValueSuffix (" dB");
+            pivot.setTextValueSuffix (" Hz");
+            slope.setDoubleClickReturnValue (true, 4.5);
+            pivot.setDoubleClickReturnValue (true, 1000.0);
+            setSize (380, 140);
+        }
+
+        ~TiltEditor() override
+        {
+            saveCustomDefault ((float) slope.getValue(), (float) pivot.getValue());
+            setLookAndFeel (nullptr);
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            Skin::drawEngraved (g, "CUSTOM TILT", { 12.0f, 6.0f, 250.0f, 20.0f }, Skin::grotesk (16.0f), Skin::text, juce::Justification::centredLeft);
+            Skin::drawEngraved (g, "SLOPE  (dB/oct)", { 12.0f, 34.0f, 250.0f, 16.0f }, Skin::grotesk (12.5f), Skin::textDim, juce::Justification::centredLeft);
+            Skin::drawEngraved (g, "PIVOT", { 12.0f, 84.0f, 250.0f, 16.0f }, Skin::grotesk (12.5f), Skin::textDim, juce::Justification::centredLeft);
+        }
+
+        void resized() override
+        {
+            slope.setBounds (8, 50, getWidth() - 14, 34);
+            pivot.setBounds (8, 100, getWidth() - 14, 34);
+        }
+
+    private:
+        juce::AudioProcessorValueTreeState& apvts;
+        juce::Slider slope, pivot;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> slopeAtt, pivotAtt;
+    };
+}
+
+void SpectrumView::setTiltCustom (bool on)
+{
+    if (on && audioProcessor.apvts.getRawParameterValue ("tiltCustom")->load() < 0.5f)
+    {
+        // Instancia sin tocar: arranca con el ultimo Custom que uso el usuario
+        const float s = audioProcessor.apvts.getRawParameterValue ("tiltSlope")->load();
+        const float p = audioProcessor.apvts.getRawParameterValue ("tiltPivot")->load();
+        if (std::abs (s - 4.5f) < 0.01f && std::abs (p - 1000.0f) < 0.5f)
+        {
+            float ds = 4.5f, dp = 1000.0f;
+            loadCustomDefault (ds, dp);
+            setParam (audioProcessor.apvts, "tiltSlope", ds);
+            setParam (audioProcessor.apvts, "tiltPivot", dp);
+        }
+    }
+    setParam (audioProcessor.apvts, "tiltCustom", on ? 1.0f : 0.0f);
+    refreshTiltButtons();
+}
+
+void SpectrumView::showTiltEditor()
+{
+    auto* editor = findParentComponentOfClass<juce::AudioProcessorEditor>();
+    auto content = std::make_unique<TiltEditor> (audioProcessor.apvts, getLookAndFeel());
+    auto& target = tiltButtons[3];
+    auto area = editor != nullptr ? editor->getLocalArea (&target, target.getLocalBounds())
+                                  : target.getScreenBounds();
+    juce::CallOutBox::launchAsynchronously (std::move (content), area, editor);
 }
 
 juce::String SpectrumView::frequencyLabel (float hz)
@@ -444,65 +646,123 @@ juce::String SpectrumView::formatDb (float db)
 
 void SpectrumView::resized()
 {
-    auto area = getLocalBounds().reduced (16, 12);
+    // Medidas del render (ventana de 845 x 555, cabecera de 67): todo se escala
+    // con k. Lo de la izquierda se mide desde la izquierda y lo de la derecha
+    // desde la derecha; en ventanas mas anchas crece el hueco del centro y la
+    // pantalla.
+    k = Skin::scaleOf (*this);
+    decorDirty = true;
+    const float W = (float) getWidth(), H = (float) getHeight();
+    auto L  = [this] (float v) { return v * k; };                     // desde la izquierda
+    auto Rx = [this, W] (float v) { return W - (845.0f - v) * k; };   // desde la derecha
+    auto Y  = [this] (float v) { return (v - 67.0f) * k; };           // y del render (ventana) -> vista
 
-    // Fila 1: referencia + lecturas (Peak / RMS / LUFS) a la derecha
-    auto row1 = area.removeFromTop (30);
-    referenceLabel.setBounds (row1.removeFromLeft (210));
-    const int readW = Palette::large() ? (row1.getWidth() >= 680 ? 400 : 270) : (row1.getWidth() >= 560 ? 300 : 200);
-    readoutArea = row1.removeFromRight (readW).toFloat();
-    row1.removeFromRight (12);
-    referenceSlider.setBounds (row1);
-
-    // Fila 2: TILT / VIEW / STYLE
-    area.removeFromTop (8);
-    auto row2 = area.removeFromTop (26);
-    const bool narrow = getWidth() < 700;     // botones un poco mas angostos
-    const int  gap    = narrow ? 10 : 14;
-    tiltLabel.setBounds (row2.removeFromLeft (34));
-    for (auto& b : tiltButtons)
-        b.setBounds (row2.removeFromLeft (narrow ? 46 : 52));
-    row2.removeFromLeft (gap);
-    viewLabel.setBounds (row2.removeFromLeft (38));
-    for (auto& b : viewButtons)
-        b.setBounds (row2.removeFromLeft (narrow ? 44 : 48));
-    row2.removeFromLeft (gap);
-    styleLabel.setBounds (row2.removeFromLeft (44));
-    for (auto& b : styleButtons)
-        b.setBounds (row2.removeFromLeft (narrow ? 50 : 54));
-    // De izquierda a derecha: Freeze | Ghost | Guide
-    guideButton.setBounds (row2.removeFromRight (60));
-    row2.removeFromRight (6);
-    ghostButton.setBounds (row2.removeFromRight (60));
-    row2.removeFromRight (6);
-    freezeButton.setBounds (row2.removeFromRight (64));
-
-    area.removeFromTop (14);
-
-    // Tira de zonas (solo con Guide): arriba de la grafica, sin tapar nada
-    guideArea = {};
-    if (guideOn)
+    // Botones de acrilico: el componente incluye la sombra de la pieza
+    const float btnBody = 24.0f * k, btnH = btnBody * 84.0f / 72.0f;
+    auto button = [&] (juce::Component& c, float x0, float x1)
     {
-        auto strip = area.removeFromTop (Palette::large() ? 26 : 20);
-        area.removeFromTop (10);
-        // Etiqueta del instrumento en la columna de los dB (usa el margen izquierdo)
-        const int dbCol = Palette::large() ? 44 : 32;
-        instrumentButton.setBounds (strip.getX() - 12, strip.getY() + 1, dbCol + 10, strip.getHeight() - 2);
-        guideArea = strip.toFloat().withTrimmedLeft ((float) dbCol).withTrimmedRight (54.0f);   // = ancho de la grafica
+        const float m = (btnH - btnBody) * 0.5f;
+        c.setBounds (juce::Rectangle<float>::leftTopRightBottom (x0 - m * 182.0f / 84.0f * 0.5f, Y (131.0f) - m,
+                                                                 x1 + m * 182.0f / 84.0f * 0.5f, Y (131.0f) - m + btnH).toNearestInt());
+    };
+
+    // Fila 1: "Compression reference (dB)", ranura + display, PEAK y LUFS S
+    refLabelArea  = { L (37.0f), Y (88.0f), L (205.0f), 23.0f * k };
+    lufsDisplay   = { Rx (760.0f), Y (88.3f), 64.0f * k, 22.3f * k };
+    lufsLabelArea = { Rx (690.0f), Y (88.3f), 60.0f * k, 22.3f * k };
+    peakDisplay   = { Rx (623.0f), Y (88.3f), 62.0f * k, 22.3f * k };
+    peakLabelArea = { Rx (555.0f), Y (88.3f), 58.0f * k, 22.3f * k };
+    {
+        const float dispW = 62.0f * k * 196.0f / 186.0f, dispH = 22.3f * k * 75.0f / 67.0f;
+        const float right = Rx (537.0f) + 5.0f * k / 3.0f;
+        const float left  = juce::jmin (L (251.0f), right - dispW - 60.0f * k);
+        referenceSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, juce::roundToInt (dispW), juce::roundToInt (dispH));
+        referenceSlider.setBounds (juce::Rectangle<float>::leftTopRightBottom (left, Y (99.5f) - dispH * 0.5f, right, Y (99.5f) + dispH * 0.5f).toNearestInt());
     }
 
-    // Medidor de nivel a la derecha, con su foco de clip debajo
-    auto plot = area.toFloat();
-    auto meterColumn = plot.removeFromRight (40.0f);
-    plot.removeFromRight (14.0f);
+    // Fila 2: TILT (4) | VIEW (2) | STYLE (2) ...  Freeze | Hold | Ghost | Guide
+    tiltLabelArea  = { L (36.0f), Y (131.0f), L (64.0f) - L (36.0f), btnBody };
+    viewLabelArea  = { L (284.0f), Y (131.0f), 32.0f * k, btnBody };
+    styleLabelArea = { L (426.0f), Y (131.0f), 40.0f * k, btnBody };
+    {
+        const float xs[] = { 66.0f, 115.0f, 162.3f, 212.6f, 274.6f };
+        for (int i = 0; i < 4; ++i)
+            button (tiltButtons[(size_t) i], L (xs[i]), L (xs[i + 1] - 2.3f));
+        tiltTray = juce::Rectangle<float>::leftTopRightBottom (L (62.0f), Y (127.7f), L (278.3f), Y (158.3f));
 
-    plot.removeFromBottom (Palette::big (22.0f, 28.0f));   // etiquetas de frecuencia
-    plot.removeFromLeft (Palette::big (32.0f, 44.0f));     // etiquetas de dB
-    plotArea  = plot;
+        button (viewButtons[0], L (316.7f), L (363.3f));
+        button (viewButtons[1], L (365.7f), L (410.0f));
+        viewTray = juce::Rectangle<float>::leftTopRightBottom (L (313.0f), Y (127.7f), L (413.7f), Y (158.3f));
 
-    meterArea = meterColumn.withY (plot.getY()).withHeight (plot.getHeight());
-    clipArea  = juce::Rectangle<float> (meterColumn.getX(), plot.getBottom() + 5.0f,
-                                        meterColumn.getWidth(), 15.0f);
+        button (styleButtons[0], L (467.7f), L (513.3f));
+        button (styleButtons[1], L (515.7f), L (568.3f));
+        styleTray = juce::Rectangle<float>::leftTopRightBottom (L (464.0f), Y (127.7f), L (572.0f), Y (158.3f));
+
+        // De izquierda a derecha: Freeze | Hold | Ghost | Guide (desde la derecha)
+        const float ts[] = { 580.7f, 641.3f, 702.0f, 763.3f, 822.0f };
+        juce::TextButton* toggles[] = { &freezeButton, &holdButton, &ghostButton, &guideButton };
+        for (int i = 0; i < 4; ++i)
+            button (*toggles[i], Rx (ts[i]), Rx (ts[i + 1] - 4.7f));
+    }
+
+    // Pantalla con visera y medidor con su visera (abajo de las filas)
+    const float top = Y (169.3f), bottom = H - 28.0f * k;
+    meterBezel  = juce::Rectangle<float>::leftTopRightBottom (Rx (780.7f), top, Rx (827.3f), bottom + 9.0f * k);
+    screenBezel = juce::Rectangle<float>::leftTopRightBottom (L (30.0f), top, meterBezel.getX() - 6.7f * k, bottom);
+    glassArea   = screenBezel.reduced (Skin::bezelRing (k));
+    meterGlass  = meterBezel.reduced (Skin::bezelRing (k) * 0.62f);
+
+    auto inside = glassArea.reduced (8.0f * k, 6.0f * k);
+
+    // Tira de zonas (solo con Guide): dentro del vidrio, arriba de la grafica
+    guideArea = {};
+    const float dbCol = Palette::big (28.0f, 38.0f) * k;
+    if (guideOn)
+    {
+        auto strip = inside.removeFromTop (Palette::big (20.0f, 26.0f) * k);
+        inside.removeFromTop (8.0f * k);
+        instrumentButton.setBounds (juce::Rectangle<float> (strip.getX() - 2.0f * k, strip.getY() + 1.0f, dbCol + 2.0f * k, strip.getHeight() - 2.0f).toNearestInt());
+        guideArea = strip.withTrimmedLeft (dbCol);
+    }
+
+    auto plot = inside;
+    plot.removeFromBottom (Palette::big (20.0f, 26.0f) * k);   // etiquetas de frecuencia
+    plot.removeFromLeft (dbCol);                                 // etiquetas de dB
+    plot.removeFromRight (6.0f * k);
+    plot.removeFromTop (6.0f * k);
+    plotArea = plot;
+    readoutArea = {};
+
+    // Medidor dentro de su vidrio, con el foco de CLIP abajo
+    auto mg = meterGlass.reduced (4.0f * k, 5.0f * k);
+    clipArea  = mg.removeFromBottom (14.0f * k);
+    mg.removeFromBottom (6.0f * k);
+    meterArea = mg;
+}
+
+void SpectrumView::paintDecor (juce::Graphics& g)
+{
+    // Chasis (la parte que cae detras de esta pestana)
+    if (auto* parent = getParentComponent())
+        Skin::drawChassis (g, parent->getWidth(), parent->getHeight(), getPosition());
+
+    const auto text = Skin::text, dim = Skin::textDim;
+    Skin::drawEngraved (g, "Compression reference (dB)", refLabelArea, Skin::grotesk (16.0f * k), text, juce::Justification::centredLeft);
+    Skin::drawEngraved (g, "PEAK", peakLabelArea, Skin::grotesk (14.0f * k), text, juce::Justification::centredRight);
+    Skin::drawEngraved (g, "LUFS S", lufsLabelArea, Skin::grotesk (14.0f * k), text, juce::Justification::centredRight);
+    Skin::drawEngraved (g, "TILT", tiltLabelArea, Skin::grotesk (11.0f * k), dim.brighter (0.2f), juce::Justification::centredLeft);
+    Skin::drawEngraved (g, "VIEW", viewLabelArea, Skin::grotesk (11.0f * k), dim.brighter (0.2f), juce::Justification::centredLeft);
+    Skin::drawEngraved (g, "STYLE", styleLabelArea, Skin::grotesk (11.0f * k), dim.brighter (0.2f), juce::Justification::centredLeft);
+
+    Skin::drawTray (g, tiltTray, k);
+    Skin::drawTray (g, viewTray, k);
+    Skin::drawTray (g, styleTray, k);
+
+    Skin::drawDisplayBox (g, peakDisplay);
+    Skin::drawDisplayBox (g, lufsDisplay);
+
+    Skin::drawBezel (g, screenBezel, k);
+    Skin::drawBezel (g, meterBezel, k * 0.62f);
 }
 
 void SpectrumView::mouseDown (const juce::MouseEvent& e)
@@ -632,7 +892,20 @@ void SpectrumView::mouseExit (const juce::MouseEvent&)   { hoverPos.reset(); gui
 
 void SpectrumView::paint (juce::Graphics& g)
 {
-    g.fillAll (Palette::background);
+    // Fondo fijo (chasis, visera, bandejas): se arma una vez por tamano
+    const float phys = Skin::physicalScale (g);
+    if (decorDirty || ! decor.isValid() || decorScale != phys)
+    {
+        decor = juce::Image (juce::Image::RGB, juce::jmax (1, juce::roundToInt ((float) getWidth() * phys)),
+                             juce::jmax (1, juce::roundToInt ((float) getHeight() * phys)), true);
+        juce::Graphics dg (decor);
+        dg.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        dg.addTransform (juce::AffineTransform::scale (phys));
+        paintDecor (dg);
+        decorScale = phys;
+        decorDirty = false;
+    }
+    g.drawImageTransformed (decor, juce::AffineTransform::scale (1.0f / phys));
 
     const double now = juce::Time::getMillisecondCounterHiRes();
     const float  dt  = lastPaintMs > 0.0 ? (float) juce::jmin (0.2, (now - lastPaintMs) / 1000.0) : 0.0f;
@@ -649,8 +922,9 @@ void SpectrumView::paint (juce::Graphics& g)
     minDb = maxDb + ranges[juce::jlimit (0, 2, (int) std::round (audioProcessor.apvts.getRawParameterValue ("range")->load()))];
 
     const float refDb = audioProcessor.apvts.getRawParameterValue ("referenceDb")->load();
-    const int   tiltIndex = juce::jlimit (0, 2, (int) std::round (audioProcessor.apvts.getRawParameterValue ("tilt")->load()));
-    const float tilt = tiltSlopes[tiltIndex];
+    const float tilt = currentTilt();
+    pivotHz = audioProcessor.apvts.getRawParameterValue ("tiltCustom")->load() > 0.5f
+                ? audioProcessor.apvts.getRawParameterValue ("tiltPivot")->load() : 1000.0f;
     const bool  showSide = audioProcessor.apvts.getRawParameterValue ("view")->load() > 0.5f;
     const bool  showBars = audioProcessor.apvts.getRawParameterValue ("style")->load() < 0.5f;
     const bool  infiniteHold = audioProcessor.apvts.getRawParameterValue ("peakHold")->load() > 0.5f;
@@ -667,7 +941,7 @@ void SpectrumView::paint (juce::Graphics& g)
         return plot.getX() + t * plot.getWidth();
     };
 
-    g.setFont (juce::FontOptions (Palette::fs (11.0f)));
+    g.setFont (juce::FontOptions (fs (11.0f)));
     const float dbLabelW = Palette::big (30.0f, 40.0f), labelH = Palette::big (14.0f, 19.0f);
 
     // Rejilla de dB cada 12 dB, desde el techo
@@ -697,7 +971,7 @@ void SpectrumView::paint (juce::Graphics& g)
     {
         // Centro de la banda (media geometrica) para aplicar el tilt
         const float centreHz = std::sqrt (audioProcessor.getBandFrequency (i) * audioProcessor.getBandFrequency (i + 1));
-        const float tiltOff = tilt * std::log2 (centreHz / 1000.0f);
+        const float tiltOff = tilt * std::log2 (centreHz / pivotHz);
         const float raw = barDb (i);
         const float db  = raw + tiltOff;
 
@@ -782,10 +1056,10 @@ void SpectrumView::paint (juce::Graphics& g)
             const float textY = juce::jmax (plot.getY(), juce::jmin (top, dbToY (holdShown)) - textH - 3.0f);
 
             g.setColour (Palette::barOver);
-            g.setFont (juce::FontOptions (Palette::fs (10.5f), juce::Font::bold));
+            g.setFont (juce::FontOptions (fs (10.5f), juce::Font::bold));
             g.drawText (text, juce::Rectangle<float> (x - 10.0f, textY, barWidth + 20.0f, textH),
                         juce::Justification::centred);
-            g.setFont (juce::FontOptions (Palette::fs (11.0f)));
+            g.setFont (juce::FontOptions (fs (11.0f)));
         }
     }
 
@@ -826,7 +1100,7 @@ void SpectrumView::paint (juce::Graphics& g)
     {
         const float k = Palette::big (1.0f, 1.35f);
         auto legend = juce::Rectangle<float> (plot.getRight() - 118.0f * k, plot.getY() + 6.0f, 118.0f * k, 14.0f * k);
-        g.setFont (juce::FontOptions (Palette::fs (10.5f), juce::Font::bold));
+        g.setFont (juce::FontOptions (fs (10.5f), juce::Font::bold));
         g.setColour (Palette::barNormal);
         g.fillRect (legend.getX(), legend.getCentreY() - 4.0f * k, 8.0f * k, 8.0f * k);
         g.drawText ("MID", legend.withTrimmedLeft (12.0f * k).withWidth (40.0f * k), juce::Justification::centredLeft);
@@ -859,7 +1133,7 @@ void SpectrumView::paint (juce::Graphics& g)
     // Congelado: aviso en la esquina de la grafica
     if (frozen)
     {
-        g.setFont (juce::FontOptions (Palette::fs (10.5f), juce::Font::bold));
+        g.setFont (juce::FontOptions (fs (10.5f), juce::Font::bold));
         g.setColour (Palette::barOver);
         g.drawText ("FROZEN", juce::Rectangle<float> (plot.getX() + 8.0f, plot.getY() + 6.0f, 110.0f, labelH),
                     juce::Justification::centredLeft);
@@ -868,6 +1142,7 @@ void SpectrumView::paint (juce::Graphics& g)
 
     updateGhost (! showBars);
     drawGhost (g, tilt, showBars, showSide);
+    drawBefore (g, tilt, showBars);
 
     // Techo abajo de 0 dBFS: las barras que lo rebasan se marcan arriba (hay
     // espacio real hasta el clip; solo no caben en la grafica)
@@ -879,7 +1154,7 @@ void SpectrumView::paint (juce::Graphics& g)
             for (int i = 0; i < numBars; ++i)
             {
                 const float centreHz = std::sqrt (audioProcessor.getBandFrequency (i) * audioProcessor.getBandFrequency (i + 1));
-                const float db = barDb (i) + tilt * std::log2 (centreHz / 1000.0f);
+                const float db = barDb (i) + tilt * std::log2 (centreHz / pivotHz);
                 if (db > maxDb + 0.5f)
                     g.fillRect (juce::Rectangle<float> (plot.getX() + (float) i * (barWidth + barGap), plot.getY(), barWidth, 3.0f));
             }
@@ -929,7 +1204,7 @@ void SpectrumView::drawHover (juce::Graphics& g, float tilt, float refDb, bool s
         // Barras: la banda bajo el mouse
         const int i = juce::jlimit (0, numBars - 1, (int) ((x - plot.getX()) / (barWidth + barGap)));
         const float loHz = audioProcessor.getBandFrequency (i), hiHz = audioProcessor.getBandFrequency (i + 1);
-        const float tiltOff = tilt * std::log2 (std::sqrt (loHz * hiHz) / 1000.0f);
+        const float tiltOff = tilt * std::log2 (std::sqrt (loHz * hiHz) / pivotHz);
         const float bx = plot.getX() + (float) i * (barWidth + barGap);
         x = bx + barWidth * 0.5f;
         midShown  = barDb (i) + tiltOff;
@@ -988,7 +1263,7 @@ void SpectrumView::drawHover (juce::Graphics& g, float tilt, float refDb, bool s
         const float pos = t * (float) (P::numCurvePoints - 1);
         const int   k   = juce::jlimit (0, P::numCurvePoints - 2, (int) pos);
         const float f   = pos - (float) k;
-        const float tiltOff = tilt * std::log2 (hz / 1000.0f);
+        const float tiltOff = tilt * std::log2 (hz / pivotHz);
         auto valueAt = [&] (bool side) { return curveDb (k, side) + (curveDb (k + 1, side) - curveDb (k, side)) * f; };
         midShown  = onPeak ? peakLevel + tiltOff : valueAt (false) + tiltOff;
         sideShown = valueAt (true) + tiltOff;
@@ -1061,13 +1336,14 @@ void SpectrumView::drawHover (juce::Graphics& g, float tilt, float refDb, bool s
         const float diff = midShown - refDb;
         refLine = (diff >= 0.0f ? "+" + juce::String (diff, 1) + " over ref" : juce::String (diff, 1) + " below ref");
     }
-    if (tilt > 0.0f)
-        lines.add ("(tilt " + juce::String (tilt, 1) + " dB/oct)");
+    if (std::abs (tilt) > 0.01f)
+        lines.add ("(tilt " + juce::String (tilt, 1) + " dB/oct"
+                   + (std::abs (pivotHz - 1000.0f) > 0.5f ? " @ " + frequencyLabel (pivotHz) + "Hz" : juce::String()) + ")");
 
     // Cuadro junto al cursor, siempre dentro de la grafica
     const float k = Palette::big (1.0f, 1.35f);
     const float rowH = 15.0f * k;
-    g.setFont (juce::FontOptions (Palette::fs (11.5f)));
+    g.setFont (juce::FontOptions (fs (11.5f)));
     const int rows = lines.size() + (refLine.isNotEmpty() ? 1 : 0) + (gapLine.isNotEmpty() ? 1 : 0)
                    + (verdict.isNotEmpty() ? 1 : 0) + (bandRisk ? 1 : 0);
     const float w = ((gapLine.isNotEmpty() || bandRisk) ? 212.0f : (lines[0].startsWith ("Peak") || lines[0].startsWith ("Fixed")) ? 190.0f : 150.0f) * k, h = 8.0f + rowH * (float) rows;
@@ -1148,7 +1424,7 @@ void SpectrumView::drawCurve (juce::Graphics& g, bool side, float tilt, float re
     for (int i = 0; i < P::numCurvePoints; ++i)
     {
         const float hz = P::getCurveFrequency (i);
-        dbs[(size_t) i] = curveDb (i, side) + tilt * std::log2 (hz / 1000.0f);
+        dbs[(size_t) i] = curveDb (i, side) + tilt * std::log2 (hz / pivotHz);
         pts[(size_t) i] = { freqToX (hz), juce::jmin (plot.getBottom(), dbToY (dbs[(size_t) i])) };
     }
 
@@ -1202,7 +1478,7 @@ void SpectrumView::drawCurve (juce::Graphics& g, bool side, float tilt, float re
             const float hz = P::getCurveFrequency (i);
             if (! frozen)
                 holds[(size_t) i] = juce::jmax (holds[(size_t) i], curveDb (i, side));
-            const juce::Point<float> pt (freqToX (hz), juce::jmin (plot.getBottom(), dbToY (holds[(size_t) i] + tilt * std::log2 (hz / 1000.0f))));
+            const juce::Point<float> pt (freqToX (hz), juce::jmin (plot.getBottom(), dbToY (holds[(size_t) i] + tilt * std::log2 (hz / pivotHz))));
             if (i == 0) maxLine.startNewSubPath (pt); else maxLine.lineTo (pt);
         }
         g.setColour ((side ? Palette::side : Palette::text).withAlpha (0.55f));
@@ -1213,7 +1489,7 @@ void SpectrumView::drawCurve (juce::Graphics& g, bool side, float tilt, float re
     // "+dB" una vez por cada zona que pasa la referencia, en su punto mas alto
     if (! side)
     {
-        g.setFont (juce::FontOptions (Palette::fs (10.5f), juce::Font::bold));
+        g.setFont (juce::FontOptions (fs (10.5f), juce::Font::bold));
         const float k = Palette::big (1.0f, 1.35f);
         float lastRight = -1.0e9f;
         int labels = 0;
@@ -1319,48 +1595,28 @@ void SpectrumView::drawLevelMeter (juce::Graphics& g)
 
     // Foco de clip: se queda encendido hasta darle clic
     const bool clipped = meter.hasClipped();
-    g.setColour (clipped ? Palette::danger : Palette::panel);
-    g.fillRoundedRectangle (clipArea, 3.0f);
-    g.setColour (clipped ? Palette::background : Palette::textDim);
-    g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+    const float rr = clipArea.getHeight() * 0.3f;
+    g.setColour (clipped ? Palette::danger : juce::Colour (0xff0C0A14));
+    g.fillRoundedRectangle (clipArea, rr);
+    g.setColour (clipped ? Palette::danger.brighter (0.3f) : Skin::lav.withAlpha (0.45f));
+    g.drawRoundedRectangle (clipArea.reduced (0.5f), rr, juce::jmax (1.0f, 0.8f * k));
+    g.setColour (clipped ? juce::Colour (0xff1A0A0A) : Skin::lav.withAlpha (0.8f));
+    g.setFont (Skin::grotesk (clipArea.getHeight() * 0.72f));
     g.drawText ("CLIP", clipArea, juce::Justification::centred);
 }
 
 void SpectrumView::drawReadouts (juce::Graphics& g)
 {
+    // Displays de filamento (la caja va en el fondo fijo): PEAK y LUFS S
     auto& meter = audioProcessor.getLevelMeter();
-    const float rms  = juce::jmax (meter.getRmsDb (0), meter.getRmsDb (1));
     const float lufs = meter.getLufsShort();
-
-    struct Item { const char* label; juce::String value; };
-    const Item items[] = { { "PEAK",   formatDb (numericPeakDb) },
-                           { "RMS",    formatDb (rms) },
-                           { "LUFS S", formatDb (lufs) } };
-
-    // Lecturas alineadas a la derecha: etiqueta tenue + valor.
-    // Si la ventana es angosta se omite RMS (Peak y LUFS son los esenciales).
-    auto area = readoutArea;
-    const bool roomForAll = area.getWidth() >= Palette::big (300.0f, 400.0f);
-
-    for (int i = 2; i >= 0; --i)
-    {
-        if (i == 1 && ! roomForAll)
-            continue;
-
-        const float k = Palette::big (1.0f, 1.35f);
-        auto slot = area.removeFromRight ((i == 2 ? 104.0f : 86.0f) * k);
-        auto valueBox = slot.removeFromRight (46.0f * k);
-
-        g.setColour (Palette::text);
-        g.setFont (juce::FontOptions (Palette::fs (14.0f), juce::Font::bold));
-        g.drawText (items[i].value, valueBox, juce::Justification::centredRight);
-
-        g.setColour (Palette::textDim);
-        g.setFont (juce::FontOptions (Palette::fs (10.5f), juce::Font::bold));
-        g.drawText (items[i].label, slot.withTrimmedRight (6.0f), juce::Justification::centredRight);
-
-        area.removeFromRight (8.0f);
-    }
+    const float glow = juce::jmax (0.8f, peakDisplay.getHeight() * 0.035f);
+    const auto font = Skin::monoBold (peakDisplay.getHeight() * Palette::big (0.80f, 0.92f));
+    const auto just = juce::Justification::centredRight;
+    Skin::drawGlowText (g, formatDb (numericPeakDb), peakDisplay.reduced (peakDisplay.getHeight() * 0.28f, 0.0f),
+                        font, numericPeakDb > -1.0f ? Palette::danger : Skin::orange, just, glow);
+    Skin::drawGlowText (g, formatDb (lufs), lufsDisplay.reduced (lufsDisplay.getHeight() * 0.28f, 0.0f),
+                        font, Skin::orange, just, glow);
 }
 
 //==============================================================================
@@ -1407,7 +1663,7 @@ float SpectrumView::zoneOverRef (float lo, float hi, float tilt, float refDb, bo
             const float centreHz = std::sqrt (audioProcessor.getBandFrequency (i) * audioProcessor.getBandFrequency (i + 1));
             if (centreHz < lo || centreHz > hi)
                 continue;
-            best = juce::jmax (best, barDb (i) + tilt * std::log2 (centreHz / 1000.0f));
+            best = juce::jmax (best, barDb (i) + tilt * std::log2 (centreHz / pivotHz));
         }
     }
     else
@@ -1417,7 +1673,7 @@ float SpectrumView::zoneOverRef (float lo, float hi, float tilt, float refDb, bo
             const float hz = P::getCurveFrequency (k);
             if (hz < lo || hz > hi)
                 continue;
-            best = juce::jmax (best, curveDb (k, false) + tilt * std::log2 (hz / 1000.0f));
+            best = juce::jmax (best, curveDb (k, false) + tilt * std::log2 (hz / pivotHz));
         }
     }
     return best <= -150.0f ? -200.0f : best - refDb;
@@ -1459,7 +1715,7 @@ void SpectrumView::drawGuideStrip (juce::Graphics& g, float tilt, float refDb, b
         }
 
         g.setColour (over ? Palette::barOver : (isHovered ? Palette::text : Palette::textDim));
-        const auto font = juce::FontOptions (Palette::fs (10.5f), over ? juce::Font::bold : juce::Font::plain);
+        const auto font = juce::FontOptions (fs (10.5f), over ? juce::Font::bold : juce::Font::plain);
         g.setFont (font);
         const auto textArea = r.reduced (3.0f, 0.0f);
         juce::String label (zone.name);
@@ -1483,7 +1739,7 @@ void SpectrumView::drawGuideStrip (juce::Graphics& g, float tilt, float refDb, b
             g.drawDashedLine (juce::Line<float> (x, strip.getBottom(), x, plot.getBottom() + 4.0f), dashes, 2, 1.0f);
 
         // Hz de los limites junto al eje
-        const juce::FontOptions hzFont (Palette::fs (10.0f), juce::Font::bold);
+        const juce::FontOptions hzFont (fs (10.0f), juce::Font::bold);
         const float hzH = Palette::big (13.0f, 17.0f);
         g.setFont (hzFont);
         g.setColour (Palette::text);
@@ -1523,7 +1779,7 @@ void SpectrumView::drawGuideInfo (juce::Graphics& g, float tilt, float refDb, bo
                                  : juce::String (-over, 1) + " dB below ref",
                      over > 0.0f ? Palette::barOver : Palette::textDim, over > 0.0f });
 
-    const juce::FontOptions font (Palette::fs (12.0f)), bold (Palette::fs (12.0f), juce::Font::bold);
+    const juce::FontOptions font (fs (12.0f)), bold (fs (12.0f), juce::Font::bold);
     float w = 0.0f;
     for (const auto& l : lines)
         w = juce::jmax (w, juce::GlyphArrangement::getStringWidth (l.bold ? bold : font, l.text));
@@ -1562,6 +1818,7 @@ void SpectrumView::showGhostMenu()
     const int current = audioProcessor.ghostId.load();
 
     juce::PopupMenu menu;
+    menu.setLookAndFeel (&getLookAndFeel());      // skin de la serie (sin esto sale el menu gris de JUCE)
     menu.addSectionHeader ("Ghost: show another Lyman over this one");
     menu.addItem (1, "Off", true, current == 0);
     if (peers.empty())
@@ -1644,7 +1901,7 @@ void SpectrumView::drawGhost (juce::Graphics& g, float tilt, bool showBars, bool
         for (int i = 0; i < numBars; ++i)
         {
             const float centreHz = std::sqrt (audioProcessor.getBandFrequency (i) * audioProcessor.getBandFrequency (i + 1));
-            const float off  = tilt * std::log2 (centreHz / 1000.0f);
+            const float off  = tilt * std::log2 (centreHz / pivotHz);
             const float mine = barDb (i) + off;
             const float gh   = ghostBars[(size_t) i] + off;
             const float x    = plot.getX() + (float) i * (barWidth + barGap);
@@ -1677,7 +1934,7 @@ void SpectrumView::drawGhost (juce::Graphics& g, float tilt, bool showBars, bool
         for (int i = 0; i < P::numCurvePoints; ++i)
         {
             const float hz  = P::getCurveFrequency (i);
-            const float off = tilt * std::log2 (hz / 1000.0f);
+            const float off = tilt * std::log2 (hz / pivotHz);
             mine[(size_t) i] = curveDb (i, false) + off;
             gh[(size_t) i]   = ghostCurve[(size_t) i] + off;
             xs[(size_t) i]   = plot.getX() + std::log (hz / 20.0f) / std::log (1000.0f) * plot.getWidth();
@@ -1715,7 +1972,7 @@ void SpectrumView::drawGhost (juce::Graphics& g, float tilt, bool showBars, bool
 
     // Leyenda en el mismo renglon que MID/SIDE (a su izquierda), para no apilar
     const float k = Palette::big (1.0f, 1.35f);
-    g.setFont (juce::FontOptions (Palette::fs (10.5f), juce::Font::bold));
+    g.setFont (juce::FontOptions (fs (10.5f), juce::Font::bold));
     const juce::String text = "GHOST: " + ghostLabel.toUpperCase();
     const float tw = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), text);
     const float right = plot.getRight() - (showSide ? 118.0f * k + 14.0f * k : 0.0f);
@@ -1723,4 +1980,139 @@ void SpectrumView::drawGhost (juce::Graphics& g, float tilt, bool showBars, bool
     g.setColour (ghostValid ? ghostColour : Palette::textDim);
     g.drawRect (juce::Rectangle<float> (legend.getX(), legend.getCentreY() - 4.0f * k, 8.0f * k, 8.0f * k), 1.5f);
     g.drawText (text, legend.withTrimmedLeft (12.0f * k), juce::Justification::centredLeft);
+}
+
+//==============================================================================
+// Hold "antes" (1.7)
+
+namespace
+{
+    // Energia total de las barras (dB): para igualar el volumen de la captura
+    float totalEnergyDb (const float* bars, int n)
+    {
+        double e = 0.0;
+        for (int i = 0; i < n; ++i)
+            if (bars[i] > -100.0f)
+                e += std::pow (10.0, bars[i] / 10.0);
+        return e > 0.0 ? (float) (10.0 * std::log10 (e)) : -200.0f;
+    }
+
+    const juce::Colour beforeColour (0xff8EF0C8);   // menta: distinta del pico (gris), del fantasma (durazno) y del Side (cian)
+}
+
+void SpectrumView::toggleBefore()
+{
+    auto& b = audioProcessor.before;
+    if (b.valid)
+    {
+        b.valid = false;
+    }
+    else
+    {
+        using P = BarSpectrumAnalyzerAudioProcessor;
+        for (int i = 0; i < numBars; ++i)
+            b.bars[(size_t) i] = barDb (i);
+        const bool showBars = audioProcessor.apvts.getRawParameterValue ("style")->load() < 0.5f;
+        b.hasCurve = ! showBars;                 // la curva solo esta al dia en la vista Curve
+        b.curve.resize ((size_t) P::numCurvePoints);
+        for (int i = 0; i < P::numCurvePoints; ++i)
+            b.curve[(size_t) i] = curveDb (i, false);
+        b.valid = true;
+        beforeOffsetDb = 0.0f;
+    }
+    holdButton.setToggleState (b.valid, juce::dontSendNotification);
+    repaint();
+}
+
+void SpectrumView::drawBefore (juce::Graphics& g, float tilt, bool showBars)
+{
+    using P = BarSpectrumAnalyzerAudioProcessor;
+    const auto& b = audioProcessor.before;
+    holdButton.setToggleState (b.valid, juce::dontSendNotification);
+    if (! b.valid)
+        return;
+
+    // Igualar volumen: la captura se sube o baja para que su energia total sea
+    // la de la senal en vivo (asi se compara el tono, no el volumen)
+    std::array<float, numBars> live {};
+    for (int i = 0; i < numBars; ++i)
+        live[(size_t) i] = barDb (i);
+    const float eLive = totalEnergyDb (live.data(), numBars);
+    const float eCap  = totalEnergyDb (b.bars.data(), numBars);
+    const float target = (eLive > -90.0f && eCap > -90.0f) ? juce::jlimit (-24.0f, 24.0f, eLive - eCap) : beforeOffsetDb;
+    const float a = juce::jlimit (0.0f, 1.0f, frameDt / 0.5f);           // ~0.5 s de suavizado
+    beforeOffsetDb += (target - beforeOffsetDb) * (frameDt > 0.0f ? a : 1.0f);
+    const float off = beforeOffsetDb;
+
+    const auto plot = plotArea;
+    auto dbToY = [&] (float db) { return juce::jmap (juce::jlimit (minDb, maxDb, db), minDb, maxDb, plot.getBottom(), plot.getY()); };
+    const float lineW = juce::jmax (1.2f, 1.3f * k);
+
+    if (showBars)
+    {
+        const float barGap   = juce::jmax (1.0f, plot.getWidth() * 0.004f);
+        const float barWidth = (plot.getWidth() - barGap * (float) (numBars - 1)) / (float) numBars;
+        for (int i = 0; i < numBars; ++i)
+        {
+            const float centreHz = std::sqrt (audioProcessor.getBandFrequency (i) * audioProcessor.getBandFrequency (i + 1));
+            const float db = b.bars[(size_t) i] + off + tilt * std::log2 (centreHz / pivotHz);
+            if (db <= minDb + 0.5f)
+                continue;
+            const float x = plot.getX() + (float) i * (barWidth + barGap), y = dbToY (db);
+            // Tapa de la barra "antes" (raya) con un brillo suave
+            g.setColour (beforeColour.withAlpha (0.16f));
+            g.fillRect (juce::Rectangle<float> (x - 1.0f, y - 2.5f * lineW, barWidth + 2.0f, 5.0f * lineW));
+            // Raya punteada (la del pico es continua y gris)
+            g.setColour (beforeColour.withAlpha (0.95f));
+            const float seg = juce::jmax (3.0f, barWidth / 5.0f);
+            for (float sx = x; sx < x + barWidth - 0.5f; sx += seg * 1.6f)
+                g.fillRect (juce::Rectangle<float> (sx, y - lineW * 0.75f, juce::jmin (seg, x + barWidth - sx), lineW * 1.5f));
+        }
+    }
+    else
+    {
+        // Cada tramo audible por separado (asi la linea punteada no une tramos)
+        std::vector<juce::Path> pieces;
+        bool drawing = false;
+        for (int i = 0; i < P::numCurvePoints; ++i)
+        {
+            const float hz = P::getCurveFrequency (i);
+            float raw;
+            if (b.hasCurve)
+                raw = b.curve[(size_t) i];
+            else
+            {
+                // Captura hecha en Barras: escalones por banda
+                const int band = bandAt (hz);
+                raw = band >= 0 ? b.bars[(size_t) band] : -100.0f;
+            }
+            const float db = raw + off + tilt * std::log2 (hz / pivotHz);
+            const float x = plot.getX() + std::log (hz / 20.0f) / std::log (1000.0f) * plot.getWidth();
+            if (db <= minDb + 0.5f) { drawing = false; continue; }
+            if (! drawing) { pieces.emplace_back(); pieces.back().startNewSubPath (x, dbToY (db)); drawing = true; }
+            else           pieces.back().lineTo (x, dbToY (db));
+        }
+        const float dashes[] = { 6.0f * lineW, 4.0f * lineW };
+        juce::PathStrokeType stroke (lineW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+        for (auto& line : pieces)
+        {
+            g.setColour (beforeColour.withAlpha (0.14f));
+            g.strokePath (line, juce::PathStrokeType (4.5f * lineW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            juce::Path dashed;
+            stroke.createDashedStroke (dashed, line, dashes, 2);
+            g.setColour (beforeColour.withAlpha (0.9f));
+            g.fillPath (dashed);
+        }
+    }
+
+    // Leyenda arriba a la izquierda (debajo de FROZEN si esta congelado)
+    const float lh = Palette::big (14.0f, 19.0f) * k;
+    auto legend = juce::Rectangle<float> (plot.getX() + 8.0f * k, plot.getY() + 6.0f * k + (frozen ? lh + 2.0f : 0.0f), 260.0f * k, lh);
+    g.setColour (beforeColour.withAlpha (0.95f));
+    g.fillRect (juce::Rectangle<float> (legend.getX(), legend.getCentreY() - 0.75f * lineW, 5.0f * k, 1.5f * lineW));
+    g.fillRect (juce::Rectangle<float> (legend.getX() + 7.0f * k, legend.getCentreY() - 0.75f * lineW, 5.0f * k, 1.5f * lineW));
+    g.setFont (juce::FontOptions (fs (10.5f), juce::Font::bold));
+    const juce::String txt = "BEFORE" + (std::abs (off) >= 0.1f ? "  (level matched " + juce::String (off > 0 ? "+" : "") + juce::String (off, 1) + " dB)"
+                                                                 : juce::String());
+    g.drawText (txt, legend.withTrimmedLeft (17.0f * k), juce::Justification::centredLeft);
 }

@@ -2,6 +2,7 @@
 #include "../PluginProcessor.h"
 #include "../Palette.h"
 #include "BlacklightLookAndFeel.h"
+#include "Skin.h"
 
 namespace
 {
@@ -17,6 +18,8 @@ PhaseView::PhaseView (BarSpectrumAnalyzerAudioProcessor& p)
       bufL ((size_t) scopePoints, 0.0f),
       bufR ((size_t) scopePoints, 0.0f)
 {
+    setOpaque (true);
+    ThemeStyle::segment (resetButton);
     resetButton.onClick = [this] { phase.requestReset(); };
     addAndMakeVisible (resetButton);
 
@@ -53,74 +56,94 @@ void PhaseView::setScaleMode (int mode)
 
 void PhaseView::resized()
 {
-    auto area = getLocalBounds().reduced (20, 16).toFloat();
+    // Medidas de la vista previa aprobada (render a 3x, ventana de 845 x 555)
+    k = Skin::scaleOf (*this);
+    decorDirty = true;
+    const float W = (float) getWidth(), H = (float) getHeight();
 
-    // Columna izquierda: etiqueta "M" arriba, goniometro, y el switch de escala abajo
-    const float labelSpace = 22.0f, switchSpace = 32.0f;
-    const float side = juce::jmin (area.getHeight() - labelSpace - switchSpace, area.getWidth() * 0.55f);
-    auto left = area.removeFromLeft (side);
-    scopeArea = left.withTrimmedTop (labelSpace).withHeight (side);
+    // Izquierda: goniometro dentro de la visera cromada
+    const float top = 12.0f * k, bottom = H - 23.0f * k;
+    const float side = juce::jmin (bottom - top, W * 0.52f);
+    bezel     = { 32.0f * k, top, side * 0.95f, bottom - top };
+    glassArea = bezel.reduced (Skin::bezelRing (k));
+    const float scopeSide = juce::jmin (glassArea.getWidth(), glassArea.getHeight()) - 56.0f * k;
+    scopeArea = juce::Rectangle<float> (scopeSide, scopeSide).withCentre (glassArea.getCentre().translated (0.0f, 2.0f * k));
 
-    auto switchRow = juce::Rectangle<float> (scopeArea.getX(), scopeArea.getBottom() + 8.0f, 120.0f, 24.0f);
-    scaleButtons[0].setBounds (switchRow.removeFromLeft (60.0f).toNearestInt());
-    scaleButtons[1].setBounds (switchRow.toNearestInt());
+    // AUTO / LEVEL dentro del vidrio, abajo a la izquierda
+    const float bBody = 19.3f * k, bH = bBody * 84.0f / 72.0f, bW = 43.3f * k;
+    const float bx = glassArea.getX() + 14.0f * k, by = glassArea.getBottom() - 12.0f * k - bBody;
+    scaleTray = { bx - 3.0f * k, by - 3.0f * k, 2.0f * bW + 2.3f * k + 6.0f * k, bBody + 6.0f * k };
+    for (int i = 0; i < 2; ++i)
+        scaleButtons[(size_t) i].setBounds (juce::Rectangle<float> (bx + (float) i * (bW + 2.3f * k) - (bH - bBody) * 0.5f,
+                                                                    by - (bH - bBody) * 0.5f, bW + (bH - bBody), bH).toNearestInt());
 
-    area.removeFromLeft (32.0f);
-    area = area.withWidth (juce::jmin (area.getWidth(), 560.0f));
+    // Derecha: correlacion, min/max, graves en mono, balance
+    const float X = bezel.getRight() + 28.0f * k, RW = juce::jmax (120.0f, W - 25.0f * k - X);
+    auto row = [&] (float y, float h) { return juce::Rectangle<float> (X, y * k, RW, h * k); };
 
-    // Columna derecha: correlacion, graves en mono y balance L/R.
-    // Altura fija de los bloques; el texto de ayuda solo si sobra espacio.
-    const float blocksHeight = 204.0f + 64.0f + 68.0f;
-    const float hintHeight   = 64.0f;
-    const bool  showHint     = area.getHeight() >= blocksHeight + 16.0f + hintHeight;
-    const float columnHeight = blocksHeight + (showHint ? 16.0f + hintHeight : 0.0f);
+    titleArea  = row (16.7f, 12.0f);
+    valueArea  = { X, 33.0f * k, 133.0f * k, 42.7f * k };
+    statusArea = { X + 150.0f * k, 33.0f * k, RW - 150.0f * k, 42.7f * k };
+    meterArea  = row (90.0f, 14.7f);
+    ticksArea  = row (106.0f, 12.0f);
 
-    if (area.getHeight() > columnHeight)
+    minLabel   = { X, 124.0f * k, 22.0f * k, 23.3f * k };
+    minDisplay = { X + 23.3f * k, 124.0f * k, 70.0f * k, 23.3f * k };
+    maxLabel   = { X + 103.0f * k, 124.0f * k, 28.0f * k, 23.3f * k };
+    maxDisplay = { X + 133.3f * k, 124.0f * k, 70.0f * k, 23.3f * k };
+    holdArea   = {};
     {
-        const float top = juce::jlimit (area.getY(), area.getBottom() - columnHeight,
-                                        scopeArea.getCentreY() - columnHeight * 0.5f);
-        area = area.withTop (top).withHeight (columnHeight);
+        const float rx = X + 213.0f * k, rw = juce::jmax (60.0f * k, X + RW - rx), body = 23.3f * k, hh = body * 84.0f / 72.0f;
+        resetButton.setBounds (juce::Rectangle<float> (rx - (hh - body), 124.0f * k - (hh - body) * 0.5f, rw + (hh - body), hh).toNearestInt());
     }
 
-    titleArea  = area.removeFromTop (18.0f);
-    area.removeFromTop (6.0f);
-    valueArea  = area.removeFromTop (36.0f);
-    area.removeFromTop (4.0f);
-    meterArea  = area.removeFromTop (24.0f);
-    ticksArea  = area.removeFromTop (16.0f);
-    area.removeFromTop (10.0f);
-    statusArea = area.removeFromTop (26.0f);
-    area.removeFromTop (8.0f);
-    holdArea   = area.removeFromTop (20.0f);
-    area.removeFromTop (8.0f);
-    resetButton.setBounds (area.removeFromTop (28.0f).withWidth (150.0f).toNearestInt());
+    lowTitleArea  = row (173.3f, 12.0f);
+    lowStatusArea = row (186.0f, 21.3f).withWidth (RW - 80.0f * k);
+    lowDisplay    = { X + RW - 70.0f * k, 184.0f * k, 70.0f * k, 23.3f * k };
 
-    area.removeFromTop (18.0f);
-    lowTitleArea  = area.removeFromTop (16.0f);
-    area.removeFromTop (4.0f);
-    lowStatusArea = area.removeFromTop (26.0f);
+    balTitleArea = row (226.7f, 12.0f);
+    balMeterArea = row (243.3f, 14.7f);
+    balTicksArea = row (259.0f, 12.0f);
 
-    area.removeFromTop (16.0f);
-    balTitleArea  = area.removeFromTop (16.0f);
-    area.removeFromTop (6.0f);
-    balMeterArea  = area.removeFromTop (16.0f);
-    balTicksArea  = area.removeFromTop (14.0f);
-
-    if (showHint)
-    {
-        area.removeFromTop (16.0f);
-        hintArea = area.removeFromTop (hintHeight);
-    }
-    else
-    {
+    hintArea = row (286.7f, 40.0f);
+    if (hintArea.getBottom() > H - 10.0f * k)
         hintArea = {};
+}
+
+void PhaseView::paintDecor (juce::Graphics& g)
+{
+    if (auto* parent = getParentComponent())
+        Skin::drawChassis (g, parent->getWidth(), parent->getHeight(), getPosition());
+
+    Skin::drawBezel (g, bezel, k);
+    Skin::drawTray (g, scaleTray, k * 0.8f);
+
+    Skin::drawEngraved (g, "STEREO PHASE CORRELATION", titleArea, Skin::grotesk (11.5f * k), Skin::text, juce::Justification::centredLeft);
+    Skin::drawDisplayBox (g, valueArea);
+    Skin::drawEngraved (g, "MIN", minLabel, Skin::grotesk (10.5f * k), Skin::textDim, juce::Justification::centredLeft);
+    Skin::drawEngraved (g, "MAX", maxLabel, Skin::grotesk (10.5f * k), Skin::textDim, juce::Justification::centredLeft);
+    Skin::drawDisplayBox (g, minDisplay);
+    Skin::drawDisplayBox (g, maxDisplay);
+    Skin::drawEngraved (g, "LOW END  < 120 Hz", lowTitleArea, Skin::grotesk (11.5f * k), Skin::text, juce::Justification::centredLeft);
+    Skin::drawDisplayBox (g, lowDisplay);
+    Skin::drawEngraved (g, "L/R BALANCE", balTitleArea, Skin::grotesk (11.5f * k), Skin::text, juce::Justification::centredLeft);
+
+    if (! hintArea.isEmpty())
+    {
+        g.setColour (Skin::textDim);
+        g.setFont (Skin::mono (10.5f * k));
+        g.drawFittedText ("Green: mono-safe.  Yellow: very wide, check in mono.\n"
+                          "Red: parts of the mix cancel out when summed to mono.\n"
+                          "Low end should stay mono. Min / max keep the extremes.",
+                          hintArea.toNearestInt(), juce::Justification::topLeft, 4, 0.9f);
     }
 }
 
 float PhaseView::meterX (float correlation) const
 {
+    const float in = juce::jmax (1.5f, meterArea.getHeight() * 0.14f);   // borde de la ranura
     return juce::jmap (juce::jlimit (-1.0f, 1.0f, correlation), -1.0f, 1.0f,
-                       meterArea.getX(), meterArea.getRight());
+                       meterArea.getX() + in, meterArea.getRight() - in);
 }
 
 juce::Colour PhaseView::colourFor (PhaseAnalyzer::Status s)
@@ -166,7 +189,19 @@ juce::String PhaseView::formatCorrelation (float c)
 
 void PhaseView::paint (juce::Graphics& g)
 {
-    g.fillAll (Palette::background);
+    const float phys = Skin::physicalScale (g);
+    if (decorDirty || ! decor.isValid() || decorScale != phys)
+    {
+        decor = juce::Image (juce::Image::RGB, juce::jmax (1, juce::roundToInt ((float) getWidth() * phys)),
+                             juce::jmax (1, juce::roundToInt ((float) getHeight() * phys)), true);
+        juce::Graphics dg (decor);
+        dg.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        dg.addTransform (juce::AffineTransform::scale (phys));
+        paintDecor (dg);
+        decorScale = phys;
+        decorDirty = false;
+    }
+    g.drawImageTransformed (decor, juce::AffineTransform::scale (1.0f / phys));
 
     const bool  signal = phase.isSignalPresent();
     const float corr   = phase.getCorrelation();
@@ -174,30 +209,16 @@ void PhaseView::paint (juce::Graphics& g)
 
     drawGoniometer (g);
 
-    g.setColour (Palette::textDim);
-    g.setFont (juce::FontOptions (12.0f));
-    g.drawText ("STEREO PHASE CORRELATION", titleArea, juce::Justification::centredLeft);
-
-    g.setColour (signal ? Palette::text : Palette::idle);
-    g.setFont (juce::FontOptions (32.0f, juce::Font::bold));
-    g.drawText (signal ? formatCorrelation (corr) : juce::String ("--"),
-                valueArea, juce::Justification::centredLeft);
+    const float glow = juce::jmax (0.8f, valueArea.getHeight() * 0.035f);
+    Skin::drawGlowText (g, signal ? formatCorrelation (corr) : juce::String ("--"),
+                        valueArea.reduced (valueArea.getHeight() * 0.28f, 0.0f),
+                        Skin::monoBold (valueArea.getHeight() * 0.78f), Skin::orange, juce::Justification::centredRight, glow);
 
     drawCorrelationMeter (g, corr, signal);
-    drawLed (g, statusArea, colourFor (status), textFor (status), status != PhaseAnalyzer::Status::noSignal, 16.0f);
+    drawLed (g, statusArea, colourFor (status), textFor (status), status != PhaseAnalyzer::Status::noSignal, 14.0f * k);
     drawHold (g);
     drawLowEnd (g);
     drawBalance (g);
-
-    if (! hintArea.isEmpty())
-    {
-        g.setColour (Palette::textDim);
-        g.setFont (juce::FontOptions (11.5f));
-        g.drawFittedText ("Green: mono-safe.  Yellow: very wide, check in mono.\n"
-                          "Red: parts of the mix cancel out when summed to mono.\n"
-                          "Low end should stay mono. Min / max keep the extremes.",
-                          hintArea.toNearestInt(), juce::Justification::topLeft, 4);
-    }
 }
 
 void PhaseView::drawGoniometer (juce::Graphics& g)
@@ -206,9 +227,8 @@ void PhaseView::drawGoniometer (juce::Graphics& g)
     const float radius = scopeArea.getWidth() * 0.5f - 4.0f;
     const bool  levelMode = getScaleMode() == 1;
 
-    // Fondo y guias: circulo, eje M (vertical), eje S (horizontal), diagonales L/R
-    g.setColour (Palette::panel.withAlpha (0.5f));
-    g.fillEllipse (scopeArea.reduced (4.0f));
+    // Guias sobre el vidrio: circulo, eje M (vertical), eje S (horizontal), diagonales L/R
+    const auto guide = Skin::lav.withMultipliedBrightness (0.8f);
 
     // En modo LEVEL, anillos cada 12 dB (borde = 0 dBFS)
     if (levelMode)
@@ -225,24 +245,26 @@ void PhaseView::drawGoniometer (juce::Graphics& g)
         }
     }
 
-    g.setColour (Palette::grid);
-    g.drawEllipse (scopeArea.reduced (4.0f), 1.5f);
-    g.drawLine (centre.x, centre.y - radius, centre.x, centre.y + radius, 1.0f);
-    g.drawLine (centre.x - radius, centre.y, centre.x + radius, centre.y, 1.0f);
+    const float lw = juce::jmax (1.0f, k);
+    g.setColour (guide.withAlpha (0.6f));
+    g.drawEllipse (scopeArea.reduced (4.0f), lw);
+    g.setColour (guide.withAlpha (0.42f));
+    g.drawLine (centre.x, centre.y - radius, centre.x, centre.y + radius, lw * 0.8f);
+    g.drawLine (centre.x - radius, centre.y, centre.x + radius, centre.y, lw * 0.8f);
+    g.setColour (guide.withAlpha (0.18f));
+    g.drawEllipse (juce::Rectangle<float> (radius, radius).withCentre (centre), lw * 0.8f);
 
     const float d = radius * 0.7071f;
-    g.setColour (Palette::grid.withAlpha (0.5f));
-    g.drawLine (centre.x - d, centre.y - d, centre.x + d, centre.y + d, 1.0f);
-    g.drawLine (centre.x + d, centre.y - d, centre.x - d, centre.y + d, 1.0f);
+    g.setColour (guide.withAlpha (0.27f));
+    g.drawLine (centre.x - d, centre.y - d, centre.x + d, centre.y + d, lw * 0.8f);
+    g.drawLine (centre.x + d, centre.y - d, centre.x - d, centre.y + d, lw * 0.8f);
 
-    g.setColour (Palette::textDim);
-    g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-    g.drawText ("M", juce::Rectangle<float> (centre.x - 10.0f, scopeArea.getY() - 18.0f, 20.0f, 16.0f),
-                juce::Justification::centred);
-    g.drawText ("L", juce::Rectangle<float> (centre.x - d - 22.0f, centre.y - d - 22.0f, 16.0f, 16.0f),
-                juce::Justification::centred);
-    g.drawText ("R", juce::Rectangle<float> (centre.x + d + 6.0f, centre.y - d - 22.0f, 16.0f, 16.0f),
-                juce::Justification::centred);
+    g.setColour (guide.withAlpha (0.85f));
+    g.setFont (Skin::monoBold (14.0f * k));
+    const float lb = 16.0f * k, off = 15.0f * k;
+    g.drawText ("M", juce::Rectangle<float> (lb, lb).withCentre ({ centre.x, centre.y - radius - off }), juce::Justification::centred);
+    g.drawText ("L", juce::Rectangle<float> (lb, lb).withCentre ({ centre.x - (radius + off) * 0.7071f, centre.y - (radius + off) * 0.7071f }), juce::Justification::centred);
+    g.drawText ("R", juce::Rectangle<float> (lb, lb).withCentre ({ centre.x + (radius + off) * 0.7071f, centre.y - (radius + off) * 0.7071f }), juce::Justification::centred);
 
     // Persistencia ("fosforo"): los puntos se dibujan en una imagen que se
     // desvanece en ~0.5 s, asi la figura no parpadea en los huecos entre notas.
@@ -262,7 +284,7 @@ void PhaseView::drawGoniometer (juce::Graphics& g)
     {
         trail.clear (trail.getBounds());
         g.setColour (Palette::idle);
-        g.setFont (juce::FontOptions (14.0f));
+        g.setFont (Skin::grotesk (14.0f * k));
         g.drawText ("No signal", scopeArea, juce::Justification::centred);
         return;
     }
@@ -281,7 +303,7 @@ void PhaseView::drawGoniometer (juce::Graphics& g)
     if (peak > 1.0e-3f)
     {
         juce::Graphics tg (trail);
-        tg.setColour (Palette::barOver.withAlpha (0.55f));
+        tg.setColour (Palette::barOver.withAlpha (0.6f));
         const float cx = (float) imgW * 0.5f, cy = (float) imgH * 0.5f;
 
         if (levelMode)
@@ -335,102 +357,58 @@ void PhaseView::drawGoniometer (juce::Graphics& g)
 
 void PhaseView::drawCorrelationMeter (juce::Graphics& g, float correlation, bool signal)
 {
-    const float h = meterArea.getHeight();
-
-    // Zonas: rojo (-1 a -0.3), amarillo (-0.3 a +0.3), verde (+0.3 a +1)
-    const float x0    = meterX (-1.0f);
-    const float xDang = meterX (PhaseAnalyzer::dangerBelow);
-    const float xZero = meterX (0.0f);
-    const float xWarn = meterX (PhaseAnalyzer::warnBelow);
-    const float x1    = meterX (1.0f);
-
-    g.setColour (Palette::danger.withAlpha (0.22f));
-    g.fillRect (x0, meterArea.getY(), xDang - x0, h);
-    g.setColour (Palette::warn.withAlpha (0.22f));
-    g.fillRect (xDang, meterArea.getY(), xWarn - xDang, h);
-    g.setColour (Palette::ok.withAlpha (0.22f));
-    g.fillRect (xWarn, meterArea.getY(), x1 - xWarn, h);
-
-    g.setColour (Palette::grid);
-    g.drawRect (meterArea, 1.0f);
-    g.drawVerticalLine ((int) xZero, meterArea.getY(), meterArea.getBottom());
+    // Ranura: rojo (-1 a -0.3), amarillo (-0.3 a +0.3), verde (+0.3 a +1)
+    auto t = [] (float c) { return (c + 1.0f) * 0.5f; };
+    Skin::drawSlot (g, meterArea,
+                    { { 0.0f, t (PhaseAnalyzer::dangerBelow), Palette::danger },
+                      { t (PhaseAnalyzer::dangerBelow), t (PhaseAnalyzer::warnBelow), Palette::warn },
+                      { t (PhaseAnalyzer::warnBelow), 1.0f, Palette::ok } },
+                    signal ? t (juce::jlimit (-1.0f, 1.0f, correlation)) : -1.0f, { 0.5f });
 
     // Marcas de minimo y maximo retenidos
     if (phase.hasHold())
     {
-        g.setColour (Palette::text.withAlpha (0.8f));
+        g.setColour (Skin::text.withAlpha (0.85f));
+        const float s = 4.5f * k;
         for (float v : { phase.getMinHold(), phase.getMaxHold() })
         {
             const float x = meterX (v);
             juce::Path tri;
-            tri.addTriangle (x - 5.0f, meterArea.getY() - 7.0f,
-                             x + 5.0f, meterArea.getY() - 7.0f,
-                             x,        meterArea.getY() - 1.0f);
+            tri.addTriangle (x - s, meterArea.getY() - s * 1.8f, x + s, meterArea.getY() - s * 1.8f, x, meterArea.getY() - s * 0.4f);
             g.fillPath (tri);
         }
     }
 
-    // Indicador del valor actual
-    if (signal)
-    {
-        const float x = meterX (correlation);
-        g.setColour (Palette::text);
-        g.fillRect (x - 2.0f, meterArea.getY() - 2.0f, 4.0f, h + 4.0f);
-    }
-
-    g.setColour (Palette::textDim);
-    g.setFont (juce::FontOptions (11.0f));
-    g.drawText ("-1", juce::Rectangle<float> (x0, ticksArea.getY() + 2.0f, 24.0f, 14.0f),
-                juce::Justification::centredLeft);
-    g.drawText ("0",  juce::Rectangle<float> (xZero - 12.0f, ticksArea.getY() + 2.0f, 24.0f, 14.0f),
-                juce::Justification::centred);
-    g.drawText ("+1", juce::Rectangle<float> (x1 - 24.0f, ticksArea.getY() + 2.0f, 24.0f, 14.0f),
-                juce::Justification::centredRight);
+    g.setColour (Skin::textDim);
+    g.setFont (Skin::mono (11.5f * k));
+    const float x0 = meterArea.getX(), x1 = meterArea.getRight(), xz = meterArea.getCentreX();
+    g.drawText ("-1", juce::Rectangle<float> (x0, ticksArea.getY(), 30.0f * k, ticksArea.getHeight()), juce::Justification::centredLeft);
+    g.drawText ("0",  juce::Rectangle<float> (xz - 15.0f * k, ticksArea.getY(), 30.0f * k, ticksArea.getHeight()), juce::Justification::centred);
+    g.drawText ("+1", juce::Rectangle<float> (x1 - 30.0f * k, ticksArea.getY(), 30.0f * k, ticksArea.getHeight()), juce::Justification::centredRight);
 }
 
 void PhaseView::drawLed (juce::Graphics& g, juce::Rectangle<float> row, juce::Colour colour,
                          const juce::String& text, bool lit, float textSize)
 {
-    const float ledSize = textSize + 2.0f;
-    auto led = juce::Rectangle<float> (row.getX(), row.getCentreY() - ledSize * 0.5f, ledSize, ledSize);
-
-    // Halo de la luz, para que se note encendida
-    if (lit)
-    {
-        g.setColour (colour.withAlpha (0.25f));
-        g.fillEllipse (led.expanded (5.0f));
-    }
-
-    g.setColour (colour);
-    g.fillEllipse (led);
-
-    g.setFont (juce::FontOptions (textSize, juce::Font::bold));
-    g.drawText (text, row.withTrimmedLeft (ledSize + 12.0f), juce::Justification::centredLeft);
+    const float r = textSize * 0.4f;
+    Skin::drawLed (g, { row.getX() + r + 2.0f * k, row.getCentreY() }, r, colour, lit);
+    g.setColour (lit ? colour : Skin::textDim);
+    g.setFont (Skin::grotesk (textSize * 1.1f));
+    g.drawFittedText (text, row.withTrimmedLeft (2.0f * r + 9.0f * k).toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
 }
 
 void PhaseView::drawHold (juce::Graphics& g)
 {
-    g.setFont (juce::FontOptions (14.0f));
-
-    if (! phase.hasHold())
+    const bool has = phase.hasHold();
+    const auto f = Skin::monoBold (minDisplay.getHeight() * 0.78f);
+    const float glow = juce::jmax (0.8f, minDisplay.getHeight() * 0.035f);
+    for (int i = 0; i < 2; ++i)
     {
-        g.setColour (Palette::textDim);
-        g.drawText ("Min  --     Max  --", holdArea, juce::Justification::centredLeft);
-        return;
+        const auto& box = i == 0 ? minDisplay : maxDisplay;
+        const float v = i == 0 ? phase.getMinHold() : phase.getMaxHold();
+        Skin::drawGlowText (g, has ? formatCorrelation (v) : juce::String ("--"), box.reduced (box.getHeight() * 0.28f, 0.0f),
+                            f, Skin::orange, juce::Justification::centredRight, glow);
     }
-
-    const float mn = phase.getMinHold();
-    const float mx = phase.getMaxHold();
-
-    auto area = holdArea;
-    auto minArea = area.removeFromLeft (110.0f);
-
-    // Cada valor se pinta con el color de la zona a la que llego
-    g.setColour (colourFor (PhaseAnalyzer::statusFor (mn, true)));
-    g.drawText ("Min  " + formatCorrelation (mn), minArea, juce::Justification::centredLeft);
-
-    g.setColour (colourFor (PhaseAnalyzer::statusFor (mx, true)));
-    g.drawText ("Max  " + formatCorrelation (mx), area, juce::Justification::centredLeft);
 }
 
 void PhaseView::drawLowEnd (juce::Graphics& g)
@@ -439,18 +417,17 @@ void PhaseView::drawLowEnd (juce::Graphics& g)
     const float corr    = stereo.getLowCorrelation();
     const auto  status  = StereoAnalyzer::lowStatusFor (corr, present);
 
-    g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
-    g.setColour (Palette::textDim);
-    g.drawText ("LOW END  < 120 Hz", lowTitleArea, juce::Justification::centredLeft);
-    g.setColour (present ? Palette::text : Palette::idle);
-    g.drawText (present ? formatCorrelation (corr) : juce::String ("--"), lowTitleArea, juce::Justification::centredRight);
+    Skin::drawGlowText (g, present ? formatCorrelation (corr) : juce::String ("--"),
+                        lowDisplay.reduced (lowDisplay.getHeight() * 0.28f, 0.0f),
+                        Skin::monoBold (lowDisplay.getHeight() * 0.78f), Skin::orange, juce::Justification::centredRight,
+                        juce::jmax (0.8f, lowDisplay.getHeight() * 0.035f));
 
     juce::String text = "No low end";
     if (status == StereoAnalyzer::Status::ok)     text = "Mono";
     if (status == StereoAnalyzer::Status::warn)   text = "Slightly wide";
     if (status == StereoAnalyzer::Status::danger) text = "Stereo bass - make it mono";
 
-    drawLed (g, lowStatusArea, colourFor (status), text, present, 14.0f);
+    drawLed (g, lowStatusArea, colourFor (status), text, present, 12.5f * k);
 }
 
 void PhaseView::drawBalance (juce::Graphics& g)
@@ -464,43 +441,22 @@ void PhaseView::drawBalance (juce::Graphics& g)
         value = std::abs (db) < 0.1f ? juce::String ("Centred")
                                      : (db > 0.0f ? "R +" : "L +") + juce::String (std::abs (db), 1) + " dB";
 
-    g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
-    g.setColour (Palette::textDim);
-    g.drawText ("L/R BALANCE", balTitleArea, juce::Justification::centredLeft);
-    g.setColour (colourFor (status));
+    g.setFont (Skin::grotesk (11.5f * k));
+    g.setColour (present ? colourFor (status) : Skin::textDim);
     g.drawText (value, balTitleArea, juce::Justification::centredRight);
 
-    // Medidor de -6 a +6 dB con zonas simetricas (verde al centro)
-    auto toX = [&] (float v)
-    {
-        return juce::jmap (juce::jlimit (-balanceRangeDb, balanceRangeDb, v), -balanceRangeDb, balanceRangeDb,
-                           balMeterArea.getX(), balMeterArea.getRight());
-    };
+    // Ranura de -6 a +6 dB con zonas simetricas (verde al centro)
+    auto t = [] (float v) { return (juce::jlimit (-balanceRangeDb, balanceRangeDb, v) + balanceRangeDb) / (2.0f * balanceRangeDb); };
+    const float lean = StereoAnalyzer::balanceLeaningDb, cen = StereoAnalyzer::balanceCentredDb;
+    Skin::drawSlot (g, balMeterArea,
+                    { { 0.0f, t (-lean), Palette::danger }, { t (-lean), t (-cen), Palette::warn },
+                      { t (-cen), t (cen), Palette::ok }, { t (cen), t (lean), Palette::warn }, { t (lean), 1.0f, Palette::danger } },
+                    present ? t (db) : -1.0f, { 0.5f });
 
-    const float y = balMeterArea.getY(), h = balMeterArea.getHeight();
-    g.setColour (Palette::danger.withAlpha (0.2f));
-    g.fillRect (balMeterArea);
-    g.setColour (Palette::warn.withAlpha (0.22f));
-    g.fillRect (toX (-StereoAnalyzer::balanceLeaningDb), y,
-                toX (StereoAnalyzer::balanceLeaningDb) - toX (-StereoAnalyzer::balanceLeaningDb), h);
-    g.setColour (Palette::ok.withAlpha (0.25f));
-    g.fillRect (toX (-StereoAnalyzer::balanceCentredDb), y,
-                toX (StereoAnalyzer::balanceCentredDb) - toX (-StereoAnalyzer::balanceCentredDb), h);
-
-    g.setColour (Palette::grid);
-    g.drawRect (balMeterArea, 1.0f);
-    g.drawVerticalLine ((int) toX (0.0f), y, y + h);
-
-    if (present)
-    {
-        g.setColour (Palette::text);
-        g.fillRect (toX (db) - 2.0f, y - 2.0f, 4.0f, h + 4.0f);
-    }
-
-    g.setColour (Palette::textDim);
-    g.setFont (juce::FontOptions (11.0f));
-    g.drawText ("L", balTicksArea.withWidth (20.0f), juce::Justification::centredLeft);
-    g.drawText ("0", juce::Rectangle<float> (toX (0.0f) - 10.0f, balTicksArea.getY(), 20.0f, balTicksArea.getHeight()),
+    g.setColour (Skin::textDim);
+    g.setFont (Skin::mono (11.5f * k));
+    g.drawText ("L", balTicksArea.withWidth (20.0f * k), juce::Justification::centredLeft);
+    g.drawText ("0", juce::Rectangle<float> (balTicksArea.getCentreX() - 10.0f * k, balTicksArea.getY(), 20.0f * k, balTicksArea.getHeight()),
                 juce::Justification::centred);
-    g.drawText ("R", balTicksArea.withTrimmedLeft (balTicksArea.getWidth() - 20.0f), juce::Justification::centredRight);
+    g.drawText ("R", balTicksArea.withTrimmedLeft (balTicksArea.getWidth() - 20.0f * k), juce::Justification::centredRight);
 }

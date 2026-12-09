@@ -1,10 +1,11 @@
 #include "PluginEditor.h"
 #include "Palette.h"
 #include "UI/Logo.h"
+#include "UI/Skin.h"
 
 namespace
 {
-    constexpr int defaultWidth  = 820, defaultHeight = 500;
+    constexpr int defaultWidth  = 845, defaultHeight = 555;   // 1.7: mismo tamano que Planck
     constexpr int minWidth      = 640, minHeight     = 420;
     constexpr int maxWidth      = 1920, maxHeight    = 1200;
 
@@ -32,12 +33,14 @@ BarSpectrumAnalyzerAudioProcessorEditor::BarSpectrumAnalyzerAudioProcessorEditor
         tab->setClickingTogglesState (true);
         tab->setRadioGroupId (1001);
         ThemeStyle::segment (*tab);
+        tab->getProperties().set ("blkTab", true);
         tab->onClick = [this, index] { showTab (index); };
         addAndMakeVisible (tab);
         ++index;
     }
 
     settingsButton.setTooltip ("Settings: curve speed, range, peak hold, listen mode, colours, large readings");
+    settingsButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
     settingsButton.onClick = [this] { spectrumView.showSettingsMenu (settingsButton); };
     addAndMakeVisible (settingsButton);
     addAndMakeVisible (listenButton);
@@ -51,8 +54,13 @@ BarSpectrumAnalyzerAudioProcessorEditor::BarSpectrumAnalyzerAudioProcessorEditor
     // Ventana redimensionable (esquina inferior derecha o desde el DAW).
     // El tamano se guarda con el proyecto y se recupera al reabrir.
     const auto& state = audioProcessor.apvts.state;
-    const int w = juce::jlimit (minWidth,  maxWidth,  (int) state.getProperty (uiWidthId,  defaultWidth));
-    const int h = juce::jlimit (minHeight, maxHeight, (int) state.getProperty (uiHeightId, defaultHeight));
+    int w = juce::jlimit (minWidth,  maxWidth,  (int) state.getProperty (uiWidthId,  defaultWidth));
+    int h = juce::jlimit (minHeight, maxHeight, (int) state.getProperty (uiHeightId, defaultHeight));
+    if (w == 820 && h == 500)          // tamano por defecto de la 1.6: pasa al nuevo
+    {
+        w = defaultWidth;
+        h = defaultHeight;
+    }
 
     setResizable (true, true);
     setResizeLimits (minWidth, minHeight, maxWidth, maxHeight);
@@ -129,32 +137,43 @@ void BarSpectrumAnalyzerAudioProcessorEditor::timerCallback()
     if (dc != dcShown)
     {
         dcShown = dc;
-        repaint (dcArea);
+        repaint (dcArea.expanded (4));
     }
 }
 
 void BarSpectrumAnalyzerAudioProcessorEditor::resized()
 {
-    auto area   = getLocalBounds();
-    auto header = area.removeFromTop (headerHeight).reduced (12, 8);
+    k = Skin::scaleOf (*this);
+    headerHeight = juce::roundToInt (67.0f * k);
+    const float W = (float) getWidth();
 
-    // Pestanas un poco mas angostas en ventanas chicas, para que quepan el
-    // engrane y el aviso de DC
-    const int tabW = getWidth() < 720 ? 96 : 110;
-    spectrumTab.setBounds (header.removeFromLeft (tabW));
-    header.removeFromLeft (6);
-    phaseTab.setBounds (header.removeFromLeft (tabW));
-    header.removeFromLeft (6);
-    masterTab.setBounds (header.removeFromLeft (tabW));
-    header.removeFromLeft (12);
-    compactLogo = getWidth() < 760;
-    header.removeFromRight (compactLogo ? 60 : 200); // logo
-    settingsButton.setBounds (header.removeFromRight (28).withSizeKeepingCentre (28, 28));
-    header.removeFromRight (6);
-    listenButton.setBounds (header.removeFromRight (60).withSizeKeepingCentre (60, 26));
-    header.removeFromRight (10);
-    dcArea = header.withSizeKeepingCentre (juce::jmin (header.getWidth(), 210), header.getHeight());
+    // Pestanas de acrilico en su bandeja (izquierda)
+    tabTray = { 27.0f * k, 25.0f * k, 339.0f * k, 30.5f * k };
+    const float tabH = 25.3f * k * 88.0f / 76.0f;           // cuerpo + sombra de la pieza
+    const float tabY = 40.0f * k - tabH * 0.5f;
+    const float tabW = 109.5f * k, tabGap = 2.0f * k;
+    float x = 30.0f * k;
+    for (auto* tab : { &spectrumTab, &phaseTab, &masterTab })
+    {
+        tab->setBounds (juce::Rectangle<float> (x, tabY, tabW, tabH).toNearestInt());
+        x += tabW + tabGap;
+    }
 
+    // Derecha: logo (identico en toda la serie), SETTINGS y MONO
+    logoArea = { W - 162.0f * k, 23.0f * k, 127.0f * k, 34.0f * k };
+    const float setW = 74.0f * k;
+    settingsButton.setBounds (juce::Rectangle<float> (logoArea.getX() - 16.0f * k - setW, 25.0f * k, setW, 30.0f * k).toNearestInt());
+    const float monoH = 25.0f * k * 84.0f / 72.0f, monoW = 58.0f * k * 182.0f / 170.0f;
+    listenButton.setBounds (juce::Rectangle<float> ((float) settingsButton.getX() - 6.0f * k - monoW,
+                                                    40.0f * k - monoH * 0.5f, monoW, monoH).toNearestInt());
+
+    // Entre las pestanas y MONO: "LYMAN  BAR ANALYZER" (o los avisos)
+    titleArea = juce::Rectangle<float>::leftTopRightBottom (tabTray.getRight() + 20.0f * k, 22.0f * k,
+                                                            (float) listenButton.getX() - 10.0f * k, 58.0f * k);
+    dcArea = titleArea.toNearestInt();
+    compactLogo = false;
+
+    auto area = getLocalBounds().withTrimmedTop (headerHeight);
     spectrumView.setBounds (area);
     phaseView.setBounds (area);
     masterView.setBounds (area);
@@ -165,49 +184,52 @@ void BarSpectrumAnalyzerAudioProcessorEditor::resized()
 
 void BarSpectrumAnalyzerAudioProcessorEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (Palette::background);
+    Skin::drawChassis (g, getWidth(), getHeight(), {});
+    Skin::drawTray (g, tabTray, k);
 
-    // Logo a la derecha de la cabecera: marca + "BLACKLIGHT / SPECTRUM TOOLS"
-    auto header = getLocalBounds().removeFromTop (headerHeight).toFloat().reduced (16.0f, 8.0f);
-    if (compactLogo)
+    // Linea grabada bajo la cabecera
+    const float ly = (float) headerHeight - 2.0f * k;
+    const float lx0 = 30.0f * k, lx1 = (float) getWidth() - 24.0f * k;
+    g.setColour (juce::Colours::black.withAlpha (0.6f));
+    g.fillRect (juce::Rectangle<float>::leftTopRightBottom (lx0, ly, lx1, ly + juce::jmax (1.0f, 0.7f * k)));
+    g.setColour (juce::Colours::white.withAlpha (0.07f));
+    g.fillRect (juce::Rectangle<float>::leftTopRightBottom (lx0, ly + juce::jmax (1.0f, 0.7f * k), lx1, ly + 2.0f * juce::jmax (1.0f, 0.7f * k)));
+
+    Skin::drawLogo (g, logoArea, juce::Colour (177, 164, 155));
+
+    const bool listening = listenShown || zoneShown;
+    auto t = titleArea;
+
+    if (dcShown && ! listening)
     {
-        Logo::drawMark (g, header.removeFromRight (48.0f).withSizeKeepingCentre (48.0f, 18.0f), Palette::barOver);
-    }
-    auto text   = header.removeFromRight (128.0f);
-    header.removeFromRight (10.0f);
-    if (! compactLogo)
-        Logo::drawMark (g, header.removeFromRight (48.0f).withSizeKeepingCentre (48.0f, 18.0f), Palette::barOver);
-
-    // Mientras se escucha en Mono / Side, el texto del logo se vuelve el aviso
-    // (misma tipografia, en amarillo): no tapa nada de la grafica.
-    if (! compactLogo)
-    {
-        const bool listening = listenShown || zoneShown;
-        g.setColour (listening ? Palette::warn : Palette::text);
-        g.setFont (juce::FontOptions (14.0f, juce::Font::bold).withKerningFactor (0.14f));
-        g.drawText (listening ? (zoneShown ? "ZONE SOLO" : listenButton.isSideMode() ? "SIDE ONLY" : "MONO CHECK") : "BLACKLIGHT",
-                    text.removeFromTop (17.0f), juce::Justification::bottomLeft);
-
-        g.setColour (listening ? Palette::warn.withAlpha (0.8f) : Palette::textDim);
-        g.setFont (juce::FontOptions (9.0f).withKerningFactor (0.28f));
-        g.drawText (listening ? "OFF ON EXPORT" : "SPECTRUM TOOLS", text, juce::Justification::topLeft);
-    }
-
-    g.setColour (Palette::panel);
-    g.fillRect (0, headerHeight - 1, getWidth(), 1);
-
-    // Aviso de DC offset: la onda esta corrida del cero (suele venir de un
-    // sample o de un plugin). Come headroom y hace "clics" al cortar.
-    if (dcShown && dcArea.getWidth() > 60)
-    {
-        auto pill = dcArea.toFloat().reduced (0.0f, 2.0f);
+        // Aviso de DC offset: la onda esta corrida del cero (suele venir de un
+        // sample o de un plugin). Come headroom y hace "clics" al cortar.
+        auto pill = t.withSizeKeepingCentre (juce::jmin (t.getWidth(), 210.0f * k), 22.0f * k);
         g.setColour (Palette::warn.withAlpha (0.16f));
         g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
         g.setColour (Palette::warn);
         g.drawRoundedRectangle (pill, pill.getHeight() * 0.5f, 1.0f);
-        g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
-        g.drawFittedText (dcArea.getWidth() > 170 ? "DC OFFSET - high-pass at ~20 Hz" : "DC OFFSET",
+        g.setFont (Skin::grotesk (11.5f * k));
+        g.drawFittedText (pill.getWidth() > 170.0f * k ? "DC OFFSET - high-pass at ~20 Hz" : "DC OFFSET",
                           pill.toNearestInt(), juce::Justification::centred, 1);
+    }
+    else if (listening)
+    {
+        // Mientras se escucha (Mono / Side / una zona), el titulo se vuelve el aviso
+        const juce::String what = zoneShown ? "ZONE SOLO" : listenButton.isSideMode() ? "SIDE ONLY" : "MONO CHECK";
+        Skin::drawGlowText (g, what, t.withTrimmedBottom (t.getHeight() * 0.42f), Skin::grotesk (17.0f * k),
+                            Palette::warn, juce::Justification::bottomLeft, 1.0f * k);
+        Skin::drawEngraved (g, "OFF ON EXPORT", t.withTrimmedTop (t.getHeight() * 0.6f), Skin::grotesk (10.0f * k),
+                            Palette::warn.withAlpha (0.8f), juce::Justification::topLeft);
+    }
+    else if (t.getWidth() > 60.0f * k)
+    {
+        const auto big = Skin::grotesk (19.5f * k), small = Skin::grotesk (10.6f * k);
+        const float bw = juce::GlyphArrangement::getStringWidth (big, "LYMAN");
+        Skin::drawEngraved (g, "LYMAN", t.withWidth (bw + 2.0f), big, juce::Colour (200, 192, 210), juce::Justification::centredLeft);
+        if (t.getWidth() > bw + 12.0f * k + juce::GlyphArrangement::getStringWidth (small, "BAR ANALYZER"))
+            Skin::drawEngraved (g, "BAR ANALYZER", t.withTrimmedLeft (bw + 12.0f * k).translated (0.0f, 1.0f * k), small,
+                                juce::Colour (178, 170, 190), juce::Justification::centredLeft);
     }
 }
 
@@ -220,5 +242,5 @@ void BarSpectrumAnalyzerAudioProcessorEditor::paintOverChildren (juce::Graphics&
         return;
 
     g.setColour (Palette::warn);
-    g.drawRect (getLocalBounds(), 2);
+    g.drawRect (getLocalBounds(), juce::jmax (2, juce::roundToInt (3.0f * k)));
 }

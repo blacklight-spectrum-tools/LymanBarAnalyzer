@@ -154,6 +154,22 @@ juce::AudioProcessorValueTreeState::ParameterLayout BarSpectrumAnalyzerAudioProc
     params.push_back (std::make_unique<juce::AudioParameterChoice> (
         juce::ParameterID { "top", 1 }, "Graph top",
         juce::StringArray { "0 dBFS", "-6 dB", "-12 dB", "-18 dB" }, 0));
+
+    // Pendiente manual (1.7, para expertos): "Custom" en TILT. Valor libre en
+    // dB/octava y frecuencia pivote. Solo cambia el dibujo, nunca el audio.
+    params.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "tiltCustom", 1 }, "Tilt custom", false));
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { "tiltSlope", 1 }, "Tilt custom slope",
+        juce::NormalisableRange<float> (-3.0f, 9.0f, 0.1f), 4.5f,
+        juce::AudioParameterFloatAttributes().withLabel ("dB/oct")));
+    {
+        juce::NormalisableRange<float> pivot (100.0f, 10000.0f, 1.0f);
+        pivot.setSkewForCentre (1000.0f);
+        params.push_back (std::make_unique<juce::AudioParameterFloat> (
+            juce::ParameterID { "tiltPivot", 1 }, "Tilt pivot", pivot, 1000.0f,
+            juce::AudioParameterFloatAttributes().withLabel ("Hz")));
+    }
     return { params.begin(), params.end() };
 }
 

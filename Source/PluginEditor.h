@@ -52,7 +52,10 @@ private:
     int themeVersion = -1;         // para notar un cambio de tema de color
     int roleTicks = 0;             // cada tanto se revisa en que pista esta
 
-    static constexpr int headerHeight = 44;
+    // Cabecera del skin 1.7 (medidas a k = 1; se escalan con el tamano de la ventana)
+    int headerHeight = 67;
+    float k = 1.0f;
+    juce::Rectangle<float> tabTray, titleArea, logoArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BarSpectrumAnalyzerAudioProcessorEditor)
 };
