@@ -38,19 +38,24 @@ namespace Skin
         Resources();
         ~Resources() override { clearSingletonInstance(); }
 
-        juce::Image chassis, btnLit, btnUnlit, tabLit, tabUnlit, display, thumb,
+        juce::Image chassis, chassisClean, btnLit, btnUnlit, tabLit, tabUnlit, display, thumb,
                     bezTL, bezTop, bezLeft, logo;
+        // Variantes por tema y acabado (se arman la primera vez que se piden)
+        juce::Image chassisVar[6], btnUnlitGray, tabUnlitGray;
         juce::Typeface::Ptr grotesk, mono, monoBold;
 
         // Chasis ya escalado al tamano de la ventana (se dibuja muchas veces)
         juce::Image chassisCache;
-        int cacheW = 0, cacheH = 0;
+        int cacheW = 0, cacheH = 0, cacheVariant = -1;
         float cacheScale = 0.0f;
 
         JUCE_DECLARE_SINGLETON_SINGLETHREADED_MINIMAL_INLINE (Resources)
     };
 
     inline Resources& res() { return *Resources::getInstance(); }
+
+    /** Chasis del tema y acabado actuales (Blacklight / Graphite / Dim, gastado o limpio). */
+    const juce::Image& chassisImage();
 
     /** Escala del skin para un componente (segun el tamano de la ventana). */
     float scaleOf (const juce::Component& c);

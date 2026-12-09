@@ -1,5 +1,6 @@
 #include "Skin.h"
 #include "BinaryData.h"
+#include "../Palette.h"
 
 namespace Skin
 {
@@ -18,6 +19,7 @@ namespace
 Resources::Resources()
 {
     chassis  = img (BinaryData::chassis_jpg, BinaryData::chassis_jpgSize);
+    chassisClean = img (BinaryData::chassis_clean_jpg, BinaryData::chassis_clean_jpgSize);
     btnLit   = img (BinaryData::btn_lit_png, BinaryData::btn_lit_pngSize);
     btnUnlit = img (BinaryData::btn_unlit_png, BinaryData::btn_unlit_pngSize);
     tabLit   = img (BinaryData::tab_lit_png, BinaryData::tab_lit_pngSize);
@@ -32,6 +34,50 @@ Resources::Resources()
     grotesk  = juce::Typeface::createSystemTypefaceFor (BinaryData::SpaceGrotesk700_ttf, BinaryData::SpaceGrotesk700_ttfSize);
     mono     = juce::Typeface::createSystemTypefaceFor (BinaryData::SpaceMonoRegular_ttf, BinaryData::SpaceMonoRegular_ttfSize);
     monoBold = juce::Typeface::createSystemTypefaceFor (BinaryData::SpaceMonoBold_ttf, BinaryData::SpaceMonoBold_ttfSize);
+}
+
+namespace
+{
+    // Graphite: el mismo metal sin el violeta (gris grafito, apenas frio).
+    // Dim: el mismo color con menos brillo.
+    juce::Image recolour (const juce::Image& src, bool gray, float gain)
+    {
+        juce::Image out = src.createCopy();
+        out.duplicateIfShared();
+        juce::Image::BitmapData bd (out, juce::Image::BitmapData::readWrite);
+        for (int y = 0; y < bd.height; ++y)
+            for (int x = 0; x < bd.width; ++x)
+            {
+                const auto c = bd.getPixelColour (x, y);
+                float r = c.getFloatRed(), gr = c.getFloatGreen(), b = c.getFloatBlue();
+                if (gray)
+                {
+                    const float l = 0.299f * r + 0.587f * gr + 0.114f * b;
+                    r = l * 0.97f; gr = l * 1.0f; b = l * 1.07f;
+                }
+                bd.setPixelColour (x, y, juce::Colour::fromFloatRGBA (juce::jmin (1.0f, r * gain), juce::jmin (1.0f, gr * gain),
+                                                                      juce::jmin (1.0f, b * gain), c.getFloatAlpha()));
+            }
+        return out;
+    }
+    int variantNow() { return juce::jlimit (0, 2, Palette::settings().theme) * 2 + (Palette::cleanMetal() ? 1 : 0); }
+    bool grayNow()   { return Palette::settings().theme == Palette::graphiteTheme; }
+}
+
+const juce::Image& chassisImage()
+{
+    auto& R = res();
+    const int v = variantNow();
+    auto& im = R.chassisVar[v];
+    if (! im.isValid())
+    {
+        const auto& base = (v % 2 == 1 && R.chassisClean.isValid()) ? R.chassisClean : R.chassis;
+        const int theme = v / 2;
+        im = theme == Palette::graphiteTheme ? recolour (base, true, 1.0f)
+           : theme == Palette::dimTheme      ? recolour (base, false, 0.72f)
+                                             : base;
+    }
+    return im;
 }
 
 float scaleOf (const juce::Component& c)
@@ -79,14 +125,15 @@ void drawChassis (juce::Graphics& g, int windowW, int windowH, juce::Point<int> 
     const float phys = physicalScale (g);
     const float k = juce::jlimit (0.6f, 2.4f, juce::jmin ((float) windowW / designW, (float) windowH / designH));
 
-    if (R.cacheW != windowW || R.cacheH != windowH || R.cacheScale != phys || ! R.chassisCache.isValid())
+    if (R.cacheW != windowW || R.cacheH != windowH || R.cacheScale != phys || R.cacheVariant != variantNow() || ! R.chassisCache.isValid())
     {
         const int pw = juce::roundToInt ((float) windowW * phys), ph = juce::roundToInt ((float) windowH * phys);
         R.chassisCache = juce::Image (juce::Image::RGB, juce::jmax (1, pw), juce::jmax (1, ph), false);
         juce::Graphics cg (R.chassisCache);
         cg.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
         cg.addTransform (juce::AffineTransform::scale (phys));
-        drawNine (cg, R.chassis, { 0.0f, 0.0f, (float) windowW, (float) windowH },
+        R.cacheVariant = variantNow();
+        drawNine (cg, chassisImage(), { 0.0f, 0.0f, (float) windowW, (float) windowH },
                   chassisCorner, chassisCorner, chassisCorner, chassisCorner, k / srcPerPx);
         R.cacheW = windowW; R.cacheH = windowH; R.cacheScale = phys;
     }
@@ -99,7 +146,15 @@ void drawChassis (juce::Graphics& g, int windowW, int windowH, juce::Point<int> 
 void drawAcrylic (juce::Graphics& g, juce::Rectangle<float> body, bool lit, bool tab, bool hover, bool down)
 {
     auto& R = res();
-    const auto& im = tab ? (lit ? R.tabLit : R.tabUnlit) : (lit ? R.btnLit : R.btnUnlit);
+    if (grayNow() && ! R.btnUnlitGray.isValid())
+    {
+        R.btnUnlitGray = recolour (R.btnUnlit, true, 1.0f);
+        R.tabUnlitGray = recolour (R.tabUnlit, true, 1.0f);
+    }
+    // En Graphite los apagados van grises; los encendidos conservan el lila (es el acento)
+    const auto& unlitBtn = grayNow() ? R.btnUnlitGray : R.btnUnlit;
+    const auto& unlitTab = grayNow() ? R.tabUnlitGray : R.tabUnlit;
+    const auto& im = tab ? (lit ? R.tabLit : unlitTab) : (lit ? R.btnLit : unlitBtn);
     const float bodyH = tab ? tabBodyH : btnBodyH, margin = tab ? tabMargin : btnMargin, cap = tab ? tabCap : btnCap;
     const float s = body.getHeight() / bodyH;
 
@@ -184,8 +239,9 @@ juce::Rectangle<float> drawBezel (juce::Graphics& g, juce::Rectangle<float> r, f
     // Vidrio
     auto gl = r.reduced (ring);
     juce::Path glassPath; glassPath.addRoundedRectangle (gl, innerR);
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff12122C), 0.0f, gl.getY(),
-                                             glass, 0.0f, gl.getY() + gl.getHeight() * 0.55f, false));
+    const bool gray = grayNow();       // Graphite: vidrio grafito (sin azul)
+    g.setGradientFill (juce::ColourGradient (gray ? juce::Colour (0xff17181C) : juce::Colour (0xff12122C), 0.0f, gl.getY(),
+                                             gray ? juce::Colour (0xff0A0B0D) : glass, 0.0f, gl.getY() + gl.getHeight() * 0.55f, false));
     g.fillPath (glassPath);
     g.reduceClipRegion (glassPath);
     g.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (0.75f), 0.0f, gl.getY(),

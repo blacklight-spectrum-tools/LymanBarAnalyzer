@@ -424,6 +424,7 @@ void SpectrumView::showSettingsMenu (juce::Component& target, juce::Component* p
     menu.addItem (43, "Dim (dark room)", true, look.theme == Palette::dimTheme);
     menu.addItem (44, "Colour-blind safe alerts", true, look.colourBlind);
     menu.addItem (45, "Large readings (for video)", true, look.largeReadings);
+    menu.addItem (46, "Clean metal (no scratches)", true, look.cleanMetal);
 
     menu.addSeparator();
     juce::PopupMenu::Item support ("Support Lyman (Ko-fi)");
@@ -466,6 +467,7 @@ void SpectrumView::showSettingsMenu (juce::Component& target, juce::Component* p
                             else if (result >= 41 && result <= 43)       Palette::setTheme (result - 41, s.colourBlind);
                             else if (result == 44)                       Palette::setTheme (s.theme, ! s.colourBlind);
                             else if (result == 45)                       Palette::setLargeReadings (! s.largeReadings);
+                            else if (result == 46)                       Palette::setCleanMetal (! s.cleanMetal);
                             else if (result == 51)                       juce::URL (supportUrl).launchInDefaultBrowser();
                             else if (result == 52)                       juce::URL ("https://blacklightspectrumtools.com/upd").launchInDefaultBrowser();
                         });
@@ -833,10 +835,34 @@ void SpectrumView::updateZoneListen (juce::Point<float> p)
     audioProcessor.startZoneListen (hz / std::exp2 (1.0f / 6.0f), hz * std::exp2 (1.0f / 6.0f));
 }
 
+float SpectrumView::zoneShare (const float* db, float lo, float hi, bool& ok) const
+{
+    // Energia de cada barra (nivel calibrado, sin tilt); una barra que cae
+    // en parte dentro de la zona cuenta en proporcion (en octavas).
+    double inside = 0.0, total = 0.0;
+    for (int i = 0; i < numBars; ++i)
+    {
+        const float b0 = audioProcessor.getBandFrequency (i), b1 = audioProcessor.getBandFrequency (i + 1);
+        if (! std::isfinite (db[i]) || db[i] < -100.0f) continue;
+        const double e = std::pow (10.0, (double) db[i] / 10.0);
+        total += e;
+        const float o0 = juce::jmax (b0, lo), o1 = juce::jmin (b1, hi);
+        if (o1 > o0)
+            inside += e * (std::log (o1 / o0) / std::log (b1 / b0));
+    }
+    ok = total > std::pow (10.0, -80.0 / 10.0);          // con silencio no hay porcentaje
+    return ok ? (float) (inside / total) : 0.0f;
+}
+
 void SpectrumView::drawZoneListen (juce::Graphics& g)
 {
+    zoneInfoInGuide = false;
     if (! audioProcessor.isZoneListening())
+    {
+        zoneShareSmooth = zoneGhostSmooth = -1.0f;
+        zoneBox = {};
         return;
+    }
     const auto plot = plotArea;
     const float lo = audioProcessor.getZoneLo(), hi = audioProcessor.getZoneHi();
     auto xFor = [&] (float hzv) { return plot.getX() + juce::jlimit (0.0f, 1.0f, std::log (hzv / 20.0f) / std::log (1000.0f)) * plot.getWidth(); };
@@ -853,16 +879,107 @@ void SpectrumView::drawZoneListen (juce::Graphics& g)
     auto fmt = [] (float f) { return f < 1000.0f ? juce::String (juce::roundToInt (f)) + " Hz" : juce::String (f / 1000.0f, f < 10000.0f ? 1 : 0) + " kHz"; };
     const juce::String what = zoneListenName.isNotEmpty() && zoneListenName != "Band" && zoneListenName != "Cursor" ? zoneListenName + "  " : juce::String();
     const juce::String label = "LISTENING  " + what + fmt (lo) + " - " + fmt (hi);
+
+    // Cuanto pesa esa zona: % de la energia de las barras y dB contra el total.
+    // Sin numeros "correctos": solo dice cuanto pesa aqui (y en el fantasma).
+    std::array<float, numBars> mine {};
+    for (int i = 0; i < numBars; ++i) mine[(size_t) i] = barDb (i);
+    bool okMine = false, okGhost = false;
+    const float shareNow = zoneShare (mine.data(), lo, hi, okMine);
+    const float ghostNow = ghostValid ? zoneShare (ghostBars.data(), lo, hi, okGhost) : 0.0f;
+    const bool newZone = std::abs (lo - zoneShareLo) > 0.5f || std::abs (hi - zoneShareHi) > 0.5f;
+    zoneShareLo = lo; zoneShareHi = hi;
+    const float a = frozen ? 1.0f : 0.07f;                // ~0.5 s a 30 cuadros por segundo
+    auto smooth = [&] (float& s, float now, bool ok) { if (! ok) { s = -1.0f; return; } s = (newZone || s < 0.0f) ? now : s + a * (now - s); };
+    smooth (zoneShareSmooth, shareNow, okMine);
+    smooth (zoneGhostSmooth, ghostNow, okGhost && ghostValid);
+
+    auto pct = [] (float f) { return f >= 0.0995f ? juce::String (juce::roundToInt (f * 100.0f)) + "%" : juce::String (f * 100.0f, 1) + "%"; };
+    auto rel = [] (float f) { return juce::String (10.0f * std::log10 (juce::jmax (f, 1.0e-6f)), 1) + " dB vs total"; };
+    juce::String line2;
+    if (zoneShareSmooth >= 0.0f)
+        line2 = pct (zoneShareSmooth) + (audioProcessor.isOnMaster() ? " of the mix" : " of this channel") + "   " + juce::String::charToString ((juce::juce_wchar) 0x00B7) + "   " + rel (zoneShareSmooth);
+    else
+        line2 = "no signal";
+    juce::String line3;
+    if (ghostValid && zoneGhostSmooth >= 0.0f)
+        line3 = "Ghost " + ghostLabel.toUpperCase() + ":  " + pct (zoneGhostSmooth) + " in this zone";
+
+    zoneInfo2 = line2; zoneInfo3 = line3;
+    // Escuchando desde la tira de Guide: el peso va dentro del cuadro de esa
+    // zona (que ya esta arriba, a un lado). Un solo cuadro, nada encimado.
+    if (zoneListen == ZoneListen::guide && guideOn && guideHoverPos.has_value() && zoneAt (guideHoverPos->x) >= 0)
+    {
+        zoneInfoInGuide = true;
+        return;
+    }
+
     const float k = Palette::big (1.0f, 1.35f);
-    g.setFont (juce::FontOptions (12.5f * k, juce::Font::bold).withKerningFactor (0.06f));
-    const float w = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), label) + 20.0f;
-    // Abajo de la grafica: arriba estan el cuadro de Guide y el de la lectura
-    auto box = juce::Rectangle<float> (w, 22.0f * k).withCentre ({ juce::jlimit (plot.getX() + w * 0.5f, plot.getRight() - w * 0.5f, (x0 + x1) * 0.5f), plot.getBottom() - 46.0f * k });
+    const auto f1 = juce::FontOptions (12.5f * k, juce::Font::bold).withKerningFactor (0.06f);
+    const auto f2 = juce::FontOptions (11.5f * k);
+    const float w = juce::jmax (juce::GlyphArrangement::getStringWidth (juce::Font (f1), label),
+                                juce::GlyphArrangement::getStringWidth (juce::Font (f2), line2),
+                                line3.isNotEmpty() ? juce::GlyphArrangement::getStringWidth (juce::Font (f2), line3) : 0.0f) + 20.0f;
+    const float lh = 17.0f * k, h = 8.0f * k + lh * (line3.isNotEmpty() ? 3.0f : 2.0f);
+    // Donde ponerlo: a un lado de la zona (nunca encima de lo que suena) y
+    // arriba de las barras de ese tramo, para no tapar ninguna.
+    const float tilt = currentTilt();
+    auto contentTop = [&] (float xa, float xb)
+    {
+        float top = plot.getBottom();
+        for (int i = 0; i < numBars; ++i)
+        {
+            const float b0 = audioProcessor.getBandFrequency (i), b1 = audioProcessor.getBandFrequency (i + 1);
+            if (xFor (b1) < xa || xFor (b0) > xb) continue;
+            const float off = tilt * std::log2 (std::sqrt (b0 * b1) / pivotHz);
+            float db = juce::jmax (barDb (i), holdDb[(size_t) i]);
+            db = juce::jmax (db, sideBarDb (i));
+            if (ghostValid) db = juce::jmax (db, ghostBars[(size_t) i]);
+            top = juce::jmin (top, juce::jmap (juce::jlimit (minDb, maxDb, db + off), minDb, maxDb, plot.getBottom(), plot.getY()));
+        }
+        return top;
+    };
+    const float gap = 8.0f * k, topLimit = plot.getY() + 26.0f * k;      // arriba queda la leyenda (Ghost / Mid / Side)
+    juce::Rectangle<float> box;
+    if (newZone || zoneBox.isEmpty() || std::abs (zoneBox.getWidth() - w) > 1.0f || std::abs (zoneBox.getHeight() - h) > 1.0f)
+    {
+        // Zona nueva: elegir lado y altura una vez
+        float bestOverlap = 1.0e9f;
+        for (const float left : { x0 - gap - w, x1 + gap, juce::jlimit (plot.getX(), plot.getRight() - w, (x0 + x1) * 0.5f - w * 0.5f) })
+        {
+            if (left < plot.getX() + 2.0f || left + w > plot.getRight() - 2.0f) continue;
+            const float ct = contentTop (left, left + w);
+            const float y = juce::jmax (topLimit, juce::jmin (ct - gap - h, plot.getBottom() - h - 4.0f * k));
+            const float overlap = juce::jmax (0.0f, y + h - ct);
+            if (overlap < bestOverlap - 0.5f) { bestOverlap = overlap; box = { left, y, w, h }; }
+        }
+        if (box.isEmpty())   // zona casi tan ancha como la grafica: arriba al centro
+            box = juce::Rectangle<float> (w, h).withCentre ({ plot.getCentreX(), topLimit + h * 0.5f });
+    }
+    else
+    {
+        // Misma zona: se queda quieto; solo sube si una barra lo alcanza (nunca baja)
+        box = zoneBox;
+        const float ct = contentTop (box.getX(), box.getRight());
+        if (box.getBottom() + gap > ct)
+            box.setY (juce::jmax (topLimit, ct - gap - h));
+    }
+    zoneBox = box;
     g.setColour (Palette::panel.withAlpha (0.95f));
     g.fillRoundedRectangle (box, 4.0f);
     g.setColour (Palette::warn);
     g.drawRoundedRectangle (box, 4.0f, 1.2f);
-    g.drawText (label, box, juce::Justification::centred);
+    auto rows = box.reduced (0.0f, 4.0f * k);
+    g.setFont (f1);
+    g.drawText (label, rows.removeFromTop (lh), juce::Justification::centred);
+    g.setFont (f2);
+    g.setColour (Palette::text);
+    g.drawText (line2, rows.removeFromTop (lh), juce::Justification::centred);
+    if (line3.isNotEmpty())
+    {
+        g.setColour (juce::Colour (0xffFFA66B));             // durazno, como el fantasma
+        g.drawText (line3, rows.removeFromTop (lh), juce::Justification::centred);
+    }
     g.setFont (juce::FontOptions (11.0f));
 }
 
@@ -1779,6 +1896,15 @@ void SpectrumView::drawGuideInfo (juce::Graphics& g, float tilt, float refDb, bo
                                  : juce::String (-over, 1) + " dB below ref",
                      over > 0.0f ? Palette::barOver : Palette::textDim, over > 0.0f });
 
+    const bool listeningHere = zoneInfoInGuide && audioProcessor.isZoneListening();
+    if (listeningHere)
+    {
+        lines.insert (0, { "LISTENING", Palette::warn, true });
+        lines.add ({ zoneInfo2, Palette::warn, false });
+        if (zoneInfo3.isNotEmpty())
+            lines.add ({ zoneInfo3, juce::Colour (0xffFFA66B), false });
+    }
+
     const juce::FontOptions font (fs (12.0f)), bold (fs (12.0f), juce::Font::bold);
     float w = 0.0f;
     for (const auto& l : lines)
@@ -1797,8 +1923,8 @@ void SpectrumView::drawGuideInfo (juce::Graphics& g, float tilt, float refDb, bo
 
     g.setColour (Palette::background.withAlpha (0.94f));
     g.fillRoundedRectangle (box, 4.0f);
-    g.setColour (Palette::grid);
-    g.drawRoundedRectangle (box, 4.0f, 1.0f);
+    g.setColour (listeningHere ? Palette::warn : Palette::grid);
+    g.drawRoundedRectangle (box, 4.0f, listeningHere ? 1.2f : 1.0f);
 
     auto text = box.reduced (10.0f, 6.0f);
     for (const auto& l : lines)

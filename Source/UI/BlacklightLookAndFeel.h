@@ -224,7 +224,7 @@ public:
     /** Metal del chasis (zona lisa del render) para fondos de ventanitas. */
     static void fillMetal (juce::Graphics& g, juce::Rectangle<float> r)
     {
-        auto& im = Skin::res().chassis;
+        const auto& im = Skin::chassisImage();
         if (im.isValid())
             g.drawImage (im, r.getX(), r.getY(), r.getWidth(), r.getHeight(),
                          420, 620, juce::jmin (1100, im.getWidth() - 420), juce::jmin (720, im.getHeight() - 620));

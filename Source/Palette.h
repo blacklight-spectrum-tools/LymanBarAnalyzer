@@ -123,6 +123,7 @@ namespace Palette
         int  theme = blacklightTheme;
         bool colourBlind = false;
         bool largeReadings = false;   // modo para grabar video / ensenar
+        bool cleanMetal = false;      // chasis sin rayas ni desgaste (1.7)
     };
 
     // Archivo de ajustes (en Windows: %APPDATA%\Blacklight Spectrum Tools).
@@ -146,6 +147,7 @@ namespace Palette
             loaded.theme       = juce::jlimit (0, 2, file.getIntValue ("theme", blacklightTheme));
             loaded.colourBlind = file.getBoolValue ("colourBlind", false);
             loaded.largeReadings = file.getBoolValue ("largeReadings", false);
+            loaded.cleanMetal    = file.getBoolValue ("cleanMetal", false);
             return loaded;
         }();
         return s;
@@ -169,6 +171,7 @@ namespace Palette
         file.setValue ("theme", s.theme);
         file.setValue ("colourBlind", s.colourBlind);
         file.setValue ("largeReadings", s.largeReadings);
+        file.setValue ("cleanMetal", s.cleanMetal);
         file.saveIfNeeded();
     }
 
@@ -187,6 +190,16 @@ namespace Palette
     inline bool large() { return settings().largeReadings; }
     inline float fs (float size) { return large() ? std::round (size * 1.35f * 2.0f) * 0.5f : size; }
     inline float big (float normal, float largeValue) { return large() ? largeValue : normal; }
+
+    // Metal limpio: el mismo chasis sin rayas ni pintura gastada (para quien
+    // las marcas le distraen o le incomodan). Solo cambia el dibujo.
+    inline bool cleanMetal() { return settings().cleanMetal; }
+    inline void setCleanMetal (bool on)
+    {
+        settings().cleanMetal = on;
+        save();
+        ++version();
+    }
 
     inline void setLargeReadings (bool on)
     {

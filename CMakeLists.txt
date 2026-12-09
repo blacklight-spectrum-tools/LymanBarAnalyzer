@@ -46,6 +46,7 @@ target_sources(BarSpectrumAnalyzer
 # Skin de la serie Blacklight (1.7): piezas del render y letras (OFL)
 juce_add_binary_data(LymanSkin SOURCES
     assets/skin/chassis.jpg
+    assets/skin/chassis_clean.jpg
     assets/skin/btn_lit.png
     assets/skin/btn_unlit.png
     assets/skin/tab_lit.png

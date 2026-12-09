@@ -166,7 +166,14 @@ private:
     ZoneListen zoneListen = ZoneListen::none;
     juce::String zoneListenName;
     void updateZoneListen (juce::Point<float> p);
-    void drawZoneListen (juce::Graphics&);                  // lectura del pico, suavizada (~0.3 s)
+    void drawZoneListen (juce::Graphics&);
+    // Peso de la zona que se escucha (1.7): que parte de la energia de las
+    // barras cae en esa franja, en este canal y en el fantasma. Suavizado.
+    float zoneShare (const float* db, float lo, float hi, bool& ok) const;
+    float zoneShareSmooth = -1.0f, zoneGhostSmooth = -1.0f, zoneShareLo = 0.0f, zoneShareHi = 0.0f;
+    juce::Rectangle<float> zoneBox;                 // fijo mientras se escucha la misma zona (solo sube si una barra lo alcanza)
+    juce::String zoneInfo2, zoneInfo3;              // lineas del peso; en Guide van dentro del cuadro de la zona
+    bool zoneInfoInGuide = false;                  // lectura del pico, suavizada (~0.3 s)
 
     // Fantasma (Blacklight Link, 1.6): el espectro de otro Lyman del mismo
     // DAW encima de este, para ver donde chocan (p. ej. kick y bajo)
