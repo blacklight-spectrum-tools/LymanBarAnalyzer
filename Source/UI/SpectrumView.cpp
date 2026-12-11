@@ -5,6 +5,12 @@
 #include "BlacklightLookAndFeel.h"
 #include "GuideZones.h"
 
+// Aviso de choque: magenta (eleccion de Ivan, 9 dic), que no se confunda con el fantasma (durazno)
+#ifndef LYMAN_CLASH_COLOUR
+ #define LYMAN_CLASH_COLOUR 0xffFF4FB0
+#endif
+static const juce::Colour clashColour ((juce::uint32) LYMAN_CLASH_COLOUR);
+
 #ifndef JucePlugin_VersionString
  #define JucePlugin_VersionString "dev"   // solo en el harness de pruebas
 #endif
@@ -151,7 +157,7 @@ SpectrumView::SpectrumView (BarSpectrumAnalyzerAudioProcessor& p)
     addAndMakeVisible (freezeButton);
 
     styleSegment (holdButton, 0, 1);
-    holdButton.setTooltip ("Hold: capture the graph as \"before\" and keep it as a faint line. "
+    holdButton.setTooltip ("Hold: capture the average of the next 3 seconds as \"before\" and keep it as a faint line. "
                            "Change your mix and compare: the live graph is the \"after\". "
                            "The capture is level-matched to the live signal. Click again to clear.");
     holdButton.onClick = [this] { toggleBefore(); };
@@ -413,11 +419,20 @@ void SpectrumView::showSettingsMenu (juce::Component& target, juce::Component* p
 
     menu.addColumnBreak();
 
-    menu.addSectionHeader ("Listen button");
-    menu.addItem (31, "Mono", true, current ("listenMode") == 0);
-    menu.addItem (32, "Side only", true, current ("listenMode") == 1);
-
     const auto& look = Palette::settings();
+    if (audioProcessor.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+    {
+        // El standalone no saca audio: en lugar del boton de escucha, la ventana
+        menu.addSectionHeader ("Window");
+        menu.addItem (47, "Keep window on top", true, look.alwaysOnTop);
+    }
+    else
+    {
+        menu.addSectionHeader ("Listen button");
+        menu.addItem (31, "Mono", true, current ("listenMode") == 0);
+        menu.addItem (32, "Side only", true, current ("listenMode") == 1);
+    }
+
     menu.addSectionHeader ("Display");
     menu.addItem (41, "Blacklight", true, look.theme == Palette::blacklightTheme);
     menu.addItem (42, "Graphite (neutral)", true, look.theme == Palette::graphiteTheme);
@@ -427,6 +442,7 @@ void SpectrumView::showSettingsMenu (juce::Component& target, juce::Component* p
     menu.addItem (46, "Clean metal (no scratches)", true, look.cleanMetal);
 
     menu.addSeparator();
+    menu.addItem (53, "User manual");
     juce::PopupMenu::Item support ("Support Lyman (Ko-fi)");
     support.setID (51).setImage (heartIcon());
     menu.addItem (std::move (support));
@@ -468,8 +484,16 @@ void SpectrumView::showSettingsMenu (juce::Component& target, juce::Component* p
                             else if (result == 44)                       Palette::setTheme (s.theme, ! s.colourBlind);
                             else if (result == 45)                       Palette::setLargeReadings (! s.largeReadings);
                             else if (result == 46)                       Palette::setCleanMetal (! s.cleanMetal);
+                            else if (result == 47)                       Palette::setAlwaysOnTop (! s.alwaysOnTop);
                             else if (result == 51)                       juce::URL (supportUrl).launchInDefaultBrowser();
                             else if (result == 52)                       juce::URL ("https://blacklightspectrumtools.com/upd").launchInDefaultBrowser();
+                            else if (result == 53)
+                            {
+                                // Manual en el idioma del sistema (solo abre el navegador; Lyman no se conecta)
+                                const bool es = juce::SystemStats::getUserLanguage().startsWithIgnoreCase ("es");
+                                juce::URL (es ? "https://blacklightspectrumtools.com/lyman/manual/"
+                                              : "https://blacklightspectrumtools.com/en/lyman/manual/").launchInDefaultBrowser();
+                            }
                         });
 }
 
@@ -903,7 +927,12 @@ void SpectrumView::drawZoneListen (juce::Graphics& g)
         line2 = "no signal";
     juce::String line3;
     if (ghostValid && zoneGhostSmooth >= 0.0f)
+    {
         line3 = "Ghost " + ghostLabel.toUpperCase() + ":  " + pct (zoneGhostSmooth) + " in this zone";
+        const float zc = zoneClash (lo, hi);
+        if (zc >= clashShow)
+            line3 += "   " + juce::String::charToString ((juce::juce_wchar) 0x00B7) + "   same time " + juce::String (juce::roundToInt (zc * 100.0f)) + "%";
+    }
 
     zoneInfo2 = line2; zoneInfo3 = line3;
     // Escuchando desde la tira de Guide: el peso va dentro del cuadro de esa
@@ -1247,6 +1276,89 @@ void SpectrumView::paint (juce::Graphics& g)
         g.fillRect (juce::Rectangle<float> (x0, plot.getBottom() - 4.0f, x1 - x0, 4.0f));
     }
 
+    // Choque con el fantasma: tira durazno rayada (arriba de la de fase) en
+    // las bandas donde los dos suenan fuertes al mismo tiempo
+    if (ghostValid)
+    {
+        const float sk = Palette::big (1.0f, 1.35f);
+        const float sh = 9.0f * sk, sy = plot.getBottom() - 4.0f - 2.0f - sh;
+        for (int i = 0; i < numBars; ++i)
+        {
+            const float f = clashFrac[(size_t) i];
+            if (f < clashShow)
+                continue;
+            float x0, x1;
+            if (showBars) { x0 = plot.getX() + (float) i * (barWidth + barGap); x1 = x0 + barWidth; }
+            else          { x0 = freqToX (audioProcessor.getBandFrequency (i)); x1 = freqToX (audioProcessor.getBandFrequency (i + 1)); }
+            const auto r = juce::Rectangle<float> (x0, sy, x1 - x0, sh);
+            const float a = 1.0f;   // solo marca DONDE hay choque; el cuanto va en el texto al pasar el mouse
+            const juce::Colour peach = clashColour;
+            // Fondo oscuro para que se lea encima de las barras (en FL se perdia)
+            g.setColour (juce::Colour (0xe0120818));
+            g.fillRect (r);
+            g.setColour (peach.withAlpha (a * 0.30f));
+            g.fillRect (r);
+            g.setColour (peach.withAlpha (a));
+            g.drawRect (r, 1.0f);
+            juce::Graphics::ScopedSaveState ss (g);
+            g.reduceClipRegion (r.toNearestInt());
+            g.setColour (peach.withAlpha (a));
+            for (float x = r.getX() - sh; x < r.getRight(); x += 4.0f * sk)
+                g.drawLine (x, r.getBottom(), x + sh, r.getY(), 1.6f * sk);
+        }
+    }
+
+    // Leyenda de las marcas de abajo (1.7): solo cuando hay alguna, en el
+    // segundo renglon de la derecha (el primero es GHOST / MID SIDE)
+    {
+        bool anyRisk = false, anyClash = false;
+        for (int i = 0; i < numBars; ++i)
+        {
+            anyRisk  = anyRisk  || phaseRisk (i);
+            anyClash = anyClash || (ghostValid && clashFrac[(size_t) i] >= clashShow);
+        }
+        if (anyRisk || anyClash)
+        {
+            const float lk = Palette::big (1.0f, 1.35f);
+            g.setFont (juce::FontOptions (fs (10.5f), juce::Font::bold));
+            const juce::String riskText = "PHASE RISK", clashText = "CLASH";
+            const float sw = 8.0f * lk, pad = 4.0f * lk, gapItems = 12.0f * lk;
+            auto itemW = [&] (const juce::String& t) { return sw + pad + juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), t); };
+            const float total = (anyRisk ? itemW (riskText) : 0.0f) + (anyClash ? itemW (clashText) : 0.0f)
+                              + (anyRisk && anyClash ? gapItems : 0.0f);
+            const float rowY = plot.getY() + 6.0f + 14.0f * lk + 3.0f * lk, rowH = 14.0f * lk;
+            float x = plot.getRight() - total;
+            const float cy = rowY + rowH * 0.5f;
+
+            if (anyClash)
+            {
+                const juce::Colour peach = clashColour;
+                const auto sq = juce::Rectangle<float> (x, cy - sw * 0.5f, sw, sw);
+                g.setColour (peach.withAlpha (0.35f));
+                g.fillRect (sq);
+                {
+                    juce::Graphics::ScopedSaveState ss (g);
+                    g.reduceClipRegion (sq.toNearestInt());
+                    g.setColour (peach);
+                    for (float hx = sq.getX() - sw; hx < sq.getRight(); hx += 3.0f * lk)
+                        g.drawLine (hx, sq.getBottom(), hx + sw, sq.getY(), 1.2f * lk);
+                }
+                g.setColour (peach);
+                g.drawText (clashText, juce::Rectangle<float> (x + sw + pad, rowY, itemW (clashText) - sw - pad + 2.0f, rowH),
+                            juce::Justification::centredLeft);
+                x += itemW (clashText) + gapItems;
+            }
+            if (anyRisk)
+            {
+                g.setColour (Palette::danger);
+                g.fillEllipse (x + 0.5f, cy - 3.5f * lk, 7.0f * lk, 7.0f * lk);
+                g.drawText (riskText, juce::Rectangle<float> (x + sw + pad, rowY, itemW (riskText) - sw - pad + 2.0f, rowH),
+                            juce::Justification::centredLeft);
+            }
+            g.setFont (juce::FontOptions (11.0f));
+        }
+    }
+
     // Congelado: aviso en la esquina de la grafica
     if (frozen)
     {
@@ -1258,7 +1370,9 @@ void SpectrumView::paint (juce::Graphics& g)
     }
 
     updateGhost (! showBars);
+    updateClash();
     drawGhost (g, tilt, showBars, showSide);
+    updateBeforeCapture();
     drawBefore (g, tilt, showBars);
 
     // Techo abajo de 0 dBFS: las barras que lo rebasan se marcan arriba (hay
@@ -1453,6 +1567,7 @@ void SpectrumView::drawHover (juce::Graphics& g, float tilt, float refDb, bool s
         const float diff = midShown - refDb;
         refLine = (diff >= 0.0f ? "+" + juce::String (diff, 1) + " over ref" : juce::String (diff, 1) + " below ref");
     }
+    const bool bandClash = ghostValid && clashFrac[(size_t) hoverBand] >= clashShow;
     if (std::abs (tilt) > 0.01f)
         lines.add ("(tilt " + juce::String (tilt, 1) + " dB/oct"
                    + (std::abs (pivotHz - 1000.0f) > 0.5f ? " @ " + frequencyLabel (pivotHz) + "Hz" : juce::String()) + ")");
@@ -1462,8 +1577,8 @@ void SpectrumView::drawHover (juce::Graphics& g, float tilt, float refDb, bool s
     const float rowH = 15.0f * k;
     g.setFont (juce::FontOptions (fs (11.5f)));
     const int rows = lines.size() + (refLine.isNotEmpty() ? 1 : 0) + (gapLine.isNotEmpty() ? 1 : 0)
-                   + (verdict.isNotEmpty() ? 1 : 0) + (bandRisk ? 1 : 0);
-    const float w = ((gapLine.isNotEmpty() || bandRisk) ? 212.0f : (lines[0].startsWith ("Peak") || lines[0].startsWith ("Fixed")) ? 190.0f : 150.0f) * k, h = 8.0f + rowH * (float) rows;
+                   + (verdict.isNotEmpty() ? 1 : 0) + (bandRisk ? 1 : 0) + (bandClash ? 2 : 0);
+    const float w = ((gapLine.isNotEmpty() || bandRisk || bandClash) ? 232.0f : (lines[0].startsWith ("Peak") || lines[0].startsWith ("Fixed")) ? 190.0f : 150.0f) * k, h = 8.0f + rowH * (float) rows;
     float bx = hoverPos->x + 14.0f, by = hoverPos->y + 14.0f;
     if (bx + w > plot.getRight()) bx = hoverPos->x - 14.0f - w;
     if (by + h > plot.getBottom()) by = hoverPos->y - 14.0f - h;
@@ -1509,6 +1624,16 @@ void SpectrumView::drawHover (juce::Graphics& g, float tilt, float refDb, bool s
     {
         g.setColour (Palette::textDim);
         g.drawText ("Check: polarity, L/R delay, widener", row, juce::Justification::centredLeft);
+        row.translate (0.0f, rowH);
+    }
+    if (bandClash)
+    {
+        g.setColour (clashColour);
+        g.drawText ("Loud at the same time as " + ghostLabel.toUpperCase() + ": "
+                    + juce::String (juce::roundToInt (clashFrac[(size_t) hoverBand] * 100.0f)) + "%", row, juce::Justification::centredLeft);
+        row.translate (0.0f, rowH);
+        g.setColour (Palette::textDim);
+        g.drawText ("Sidechain or EQ makes them take turns", row, juce::Justification::centredLeft);
         row.translate (0.0f, rowH);
     }
     if (refLine.isNotEmpty())
@@ -1970,6 +2095,97 @@ void SpectrumView::showGhostMenu()
                         });
 }
 
+void SpectrumView::updateClash()
+{
+    if (! ghostValid)
+    {
+        clashFrac.fill (0.0f);
+        clashLastT = -1;
+        return;
+    }
+    if (frozen)
+        return;
+    const juce::int64 now = audioProcessor.latestHistoryTime();
+    if (now < 0 || now == clashLastT)        // sin play: se queda lo ultimo que se midio
+        return;
+    clashLastT = now;
+
+    const double sr = audioProcessor.getSampleRate() > 0.0 ? audioProcessor.getSampleRate() : 48000.0;
+    const juce::int64 from = now - (juce::int64) (3.0 * sr), tol = (juce::int64) (0.012 * sr);
+    audioProcessor.copyHistory (histMine, from, now);
+    if (! audioProcessor.copyGhostHistory (audioProcessor.ghostId.load(), histGhost, from - tol, now + tol) || histMine.size() < 20 || histGhost.size() < 20)
+        return;
+
+    // Parejas: cada cuadro propio con el del fantasma mas cercano en la cancion
+    std::vector<std::pair<const float*, const float*>> pairs;
+    pairs.reserve (histMine.size());
+    size_t j = 0;
+    for (const auto& m : histMine)
+    {
+        while (j + 1 < histGhost.size() && std::abs (histGhost[j + 1].t - m.t) <= std::abs (histGhost[j].t - m.t))
+            ++j;
+        if (std::abs (histGhost[j].t - m.t) <= tol)
+            pairs.push_back ({ m.db.data(), histGhost[j].db.data() });
+    }
+    if (pairs.size() < 20)
+        return;
+
+    std::array<float, numBars> peaksA, peaksB;
+    float maxA = -200.0f, maxB = -200.0f;
+    for (int b = 0; b < numBars; ++b)
+    {
+        float pa = -200.0f, pb = -200.0f;
+        for (const auto& p : pairs) { pa = juce::jmax (pa, p.first[b]); pb = juce::jmax (pb, p.second[b]); }
+        peaksA[(size_t) b] = pa; peaksB[(size_t) b] = pb;
+        maxA = juce::jmax (maxA, pa); maxB = juce::jmax (maxB, pb);
+    }
+
+    for (int b = 0; b < numBars; ++b)
+    {
+        const float peakA = peaksA[(size_t) b], peakB = peaksB[(size_t) b];
+        float now01 = 0.0f;
+        // Solo bandas que importan en LOS DOS sonidos (a menos de 18 dB de su
+        // banda mas fuerte: no cuenta la orilla de un filtro ni un armonico
+        // perdido), y que ninguno sea un fondo lejano del otro
+        if (peakA > -50.0f && peakB > -50.0f && peakA >= maxA - 18.0f && peakB >= maxB - 18.0f && std::abs (peakA - peakB) < 18.0f)
+        {
+            // "Fuerte" = a menos de 6 dB de su maximo en esa banda. Se mide
+            // contra el que suena menos tiempo: un kick corto sobre un bajo
+            // sostenido choca en cada golpe (100%); con sidechain el bajo baja
+            // justo en el golpe y el choque cae a casi 0.
+            const float thA = juce::jmax (-50.0f, peakA - 6.0f), thB = juce::jmax (-50.0f, peakB - 6.0f);
+            int both = 0, nA = 0, nB = 0;
+            for (const auto& p : pairs)
+            {
+                const bool a = p.first[b] >= thA, c = p.second[b] >= thB;
+                both += (a && c) ? 1 : 0;
+                nA += a ? 1 : 0;
+                nB += c ? 1 : 0;
+            }
+            // Un roce de unos milisegundos en el ataque (el sidechain tambien
+            // tarda en entrar) no cuenta: cada sonido tiene que estar fuerte en
+            // esa banda al menos ~12% del tiempo
+            const int shorter = juce::jmin (nA, nB);
+            const int minFrames = juce::jmax (8, (int) (0.12f * (float) pairs.size()));
+            now01 = shorter >= minFrames ? (float) both / (float) shorter : 0.0f;
+        }
+        auto& f = clashFrac[(size_t) b];
+        f += 0.12f * (now01 - f);              // ~0.3 s de suavizado
+    }
+}
+
+float SpectrumView::zoneClash (float lo, float hi) const
+{
+    float best = 0.0f;
+    for (int i = 0; i < numBars; ++i)
+    {
+        const float b0 = audioProcessor.getBandFrequency (i), b1 = audioProcessor.getBandFrequency (i + 1);
+        if (b1 > lo && b0 < hi)
+            best = juce::jmax (best, clashFrac[(size_t) i]);
+    }
+    return best;
+}
+
 void SpectrumView::updateGhost (bool wantCurve)
 {
     int id = audioProcessor.ghostId.load();
@@ -2128,33 +2344,133 @@ namespace
 
 void SpectrumView::toggleBefore()
 {
+    using P = BarSpectrumAnalyzerAudioProcessor;
     auto& b = audioProcessor.before;
-    if (b.valid)
+    const bool showBars = audioProcessor.apvts.getRawParameterValue ("style")->load() < 0.5f;
+
+    if (b.valid || beforeCapturing)
     {
+        // Otro clic: borrar la captura (o cancelar la que se esta juntando)
         b.valid = false;
+        beforeCapturing = false;
     }
-    else
+    else if (frozen)
     {
-        using P = BarSpectrumAnalyzerAudioProcessor;
+        // Congelado: no hay senal que promediar; se toma la foto congelada.
+        // En Barras la curva congelada no estaba al dia: se dibuja en escalones.
         for (int i = 0; i < numBars; ++i)
             b.bars[(size_t) i] = barDb (i);
-        const bool showBars = audioProcessor.apvts.getRawParameterValue ("style")->load() < 0.5f;
-        b.hasCurve = ! showBars;                 // la curva solo esta al dia en la vista Curve
+        b.hasCurve = ! showBars;
         b.curve.resize ((size_t) P::numCurvePoints);
         for (int i = 0; i < P::numCurvePoints; ++i)
             b.curve[(size_t) i] = curveDb (i, false);
         b.valid = true;
         beforeOffsetDb = 0.0f;
     }
-    holdButton.setToggleState (b.valid, juce::dontSendNotification);
+    else
+    {
+        // Empezar a juntar ~3 s (ver updateBeforeCapture)
+        beforeCapturing = true;
+        beforeCapturedS = beforeElapsedS = 0.0f;
+        beforeCurveLive = ! showBars;
+        beforeCurveFrames = 0;
+        beforeCurveS = 0.0f;
+        beforeBarPow.fill (0.0);
+        beforeCurvePow.assign ((size_t) P::numCurvePoints, 0.0);
+        audioProcessor.requestCurve();
+    }
+    holdButton.setToggleState (b.valid || beforeCapturing, juce::dontSendNotification);
     repaint();
+}
+
+void SpectrumView::updateBeforeCapture()
+{
+    using P = BarSpectrumAnalyzerAudioProcessor;
+    if (! beforeCapturing)
+        return;
+
+    // Mientras se junta, la curva se calcula aunque la vista este en Barras.
+    // Si no venia calculandose, sus primeros cuadros arrancan de cero: se
+    // ignoran 0.3 s antes de sumarla.
+    audioProcessor.requestCurve();
+    const float dt = frameDt > 0.0f ? frameDt : 1.0f / 30.0f;
+    beforeElapsedS += dt;
+
+    double total = 0.0;
+    for (int i = 0; i < numBars; ++i)
+    {
+        const float db = barDb (i);
+        if (db > -100.0f)
+            total += std::pow (10.0, db / 10.0);
+    }
+    if (total <= std::pow (10.0, -90.0 / 10.0))
+        return;                                  // silencio (o en pausa): no cuenta
+
+    for (int i = 0; i < numBars; ++i)
+    {
+        const float db = barDb (i);
+        if (db > -100.0f)
+            beforeBarPow[(size_t) i] += std::pow (10.0, db / 10.0) * dt;
+    }
+    const bool curveReady = beforeCurveLive || beforeElapsedS > 0.3f;
+    if (curveReady)
+    {
+        for (int i = 0; i < P::numCurvePoints; ++i)
+        {
+            const float db = curveDb (i, false);
+            if (db > -100.0f)
+                beforeCurvePow[(size_t) i] += std::pow (10.0, db / 10.0) * dt;
+        }
+        ++beforeCurveFrames;
+        beforeCurveS += dt;
+    }
+    beforeCapturedS += dt;
+
+    if (beforeCapturedS < beforeAverageS)
+        return;
+
+    // Listo: promedio en potencia -> dB
+    auto& b = audioProcessor.before;
+    for (int i = 0; i < numBars; ++i)
+    {
+        const double p = beforeBarPow[(size_t) i] / (double) beforeCapturedS;
+        b.bars[(size_t) i] = p > 0.0 ? (float) (10.0 * std::log10 (p)) : -100.0f;
+    }
+    b.curve.resize ((size_t) P::numCurvePoints);
+    const double curveS = (double) beforeCurveS;
+    for (int i = 0; i < P::numCurvePoints; ++i)
+    {
+        // La curva pudo empezar 0.3 s despues: se divide entre su propio tiempo
+        double p = beforeCurvePow[(size_t) i];
+        b.curve[(size_t) i] = p > 0.0 ? (float) (10.0 * std::log10 (p / juce::jmax (1.0e-3, curveS))) : -100.0f;
+    }
+    b.hasCurve = beforeCurveFrames > 0;
+    b.valid = true;
+    beforeCapturing = false;
+    beforeOffsetDb = 0.0f;
 }
 
 void SpectrumView::drawBefore (juce::Graphics& g, float tilt, bool showBars)
 {
     using P = BarSpectrumAnalyzerAudioProcessor;
     const auto& b = audioProcessor.before;
-    holdButton.setToggleState (b.valid, juce::dontSendNotification);
+    holdButton.setToggleState (b.valid || beforeCapturing, juce::dontSendNotification);
+    if (beforeCapturing)
+    {
+        // Mientras junta los 3 s: solo la leyenda con el avance
+        const float lw = juce::jmax (1.2f, 1.3f * k);
+        const float lh = Palette::big (14.0f, 19.0f) * k;
+        auto legend = juce::Rectangle<float> (plotArea.getX() + 8.0f * k, plotArea.getY() + 6.0f * k + (frozen ? lh + 2.0f : 0.0f), 300.0f * k, lh);
+        g.setColour (beforeColour.withAlpha (0.95f));
+        g.fillRect (juce::Rectangle<float> (legend.getX(), legend.getCentreY() - 0.75f * lw, 5.0f * k, 1.5f * lw));
+        g.fillRect (juce::Rectangle<float> (legend.getX() + 7.0f * k, legend.getCentreY() - 0.75f * lw, 5.0f * k, 1.5f * lw));
+        g.setFont (juce::FontOptions (fs (10.5f), juce::Font::bold));
+        const juce::String txt = beforeCapturedS > 0.0f
+            ? "BEFORE  capturing " + juce::String (juce::jmin (beforeCapturedS, beforeAverageS), 1) + " / " + juce::String (beforeAverageS, 0) + " s"
+            : juce::String ("BEFORE  waiting for signal...");
+        g.drawText (txt, legend.withTrimmedLeft (17.0f * k), juce::Justification::centredLeft);
+        return;
+    }
     if (! b.valid)
         return;
 

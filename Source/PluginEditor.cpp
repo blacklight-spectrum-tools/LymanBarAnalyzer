@@ -3,6 +3,10 @@
 #include "UI/Logo.h"
 #include "UI/Skin.h"
 
+#if JucePlugin_Build_Standalone
+ #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
+#endif
+
 namespace
 {
     constexpr int defaultWidth  = 845, defaultHeight = 555;   // 1.7: mismo tamano que Planck
@@ -44,6 +48,18 @@ BarSpectrumAnalyzerAudioProcessorEditor::BarSpectrumAnalyzerAudioProcessorEditor
     settingsButton.onClick = [this] { spectrumView.showSettingsMenu (settingsButton); };
     addAndMakeVisible (settingsButton);
     addAndMakeVisible (listenButton);
+
+   #if JucePlugin_Build_Standalone
+    if (audioProcessor.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+    {
+        // Standalone: no hay salida de audio (ver processBlock), asi que la
+        // entrada no hace retroalimentacion y no necesita el aviso de "muted".
+        // Sin salida tampoco tiene sentido el boton MONO.
+        listenButton.setVisible (false);
+        if (auto* holder = juce::StandalonePluginHolder::getInstance())
+            holder->getMuteInputValue().setValue (false);
+    }
+   #endif
 
     addChildComponent (spectrumView);
     addChildComponent (phaseView);
@@ -109,6 +125,12 @@ void BarSpectrumAnalyzerAudioProcessorEditor::timerCallback()
         repaint();
     }
 
+    // Standalone: "Keep window on top" (menu de ajustes)
+    if (audioProcessor.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+        if (auto* top = getTopLevelComponent(); top != nullptr && top != this
+                && top->isAlwaysOnTop() != Palette::settings().alwaysOnTop)
+            top->setAlwaysOnTop (Palette::settings().alwaysOnTop);
+
     // Solo se redibuja la pestana visible
     if (currentTab == 0)      spectrumView.repaint();
     else if (currentTab == 1) phaseView.repaint();
@@ -168,8 +190,9 @@ void BarSpectrumAnalyzerAudioProcessorEditor::resized()
                                                     40.0f * k - monoH * 0.5f, monoW, monoH).toNearestInt());
 
     // Entre las pestanas y MONO: "LYMAN  BAR ANALYZER" (o los avisos)
+    const auto& rightNeighbour = listenButton.isVisible() ? (juce::Component&) listenButton : (juce::Component&) settingsButton;
     titleArea = juce::Rectangle<float>::leftTopRightBottom (tabTray.getRight() + 20.0f * k, 22.0f * k,
-                                                            (float) listenButton.getX() - 10.0f * k, 58.0f * k);
+                                                            (float) rightNeighbour.getX() - 10.0f * k, 58.0f * k);
     dcArea = titleArea.toNearestInt();
     compactLogo = false;
 

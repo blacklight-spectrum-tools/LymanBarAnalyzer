@@ -29,7 +29,7 @@ juce_add_plugin(BarSpectrumAnalyzer
     COPY_PLUGIN_AFTER_BUILD ${LYMAN_COPY_AFTER_BUILD}
     PLUGIN_MANUFACTURER_CODE Blkt
     PLUGIN_CODE Lymn
-    FORMATS VST3
+    FORMATS VST3 Standalone
     PRODUCT_NAME "Lyman Bar Analyzer")
 
 juce_generate_juce_header(BarSpectrumAnalyzer)

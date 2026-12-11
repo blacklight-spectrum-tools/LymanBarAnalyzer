@@ -124,6 +124,7 @@ namespace Palette
         bool colourBlind = false;
         bool largeReadings = false;   // modo para grabar video / ensenar
         bool cleanMetal = false;      // chasis sin rayas ni desgaste (1.7)
+        bool alwaysOnTop = false;     // standalone: ventana siempre encima (1.7)
     };
 
     // Archivo de ajustes (en Windows: %APPDATA%\Blacklight Spectrum Tools).
@@ -148,6 +149,7 @@ namespace Palette
             loaded.colourBlind = file.getBoolValue ("colourBlind", false);
             loaded.largeReadings = file.getBoolValue ("largeReadings", false);
             loaded.cleanMetal    = file.getBoolValue ("cleanMetal", false);
+            loaded.alwaysOnTop   = file.getBoolValue ("alwaysOnTop", false);
             return loaded;
         }();
         return s;
@@ -172,6 +174,7 @@ namespace Palette
         file.setValue ("colourBlind", s.colourBlind);
         file.setValue ("largeReadings", s.largeReadings);
         file.setValue ("cleanMetal", s.cleanMetal);
+        file.setValue ("alwaysOnTop", s.alwaysOnTop);
         file.saveIfNeeded();
     }
 
@@ -199,6 +202,13 @@ namespace Palette
         settings().cleanMetal = on;
         save();
         ++version();
+    }
+
+    // Solo la usa el standalone; la ventana la aplica en su timer
+    inline void setAlwaysOnTop (bool on)
+    {
+        settings().alwaysOnTop = on;
+        save();
     }
 
     inline void setLargeReadings (bool on)

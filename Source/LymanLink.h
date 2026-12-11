@@ -1,8 +1,13 @@
 #pragma once
 #include <JuceHeader.h>
 #include <vector>
+#include <array>
 
 class BarSpectrumAnalyzerAudioProcessor;
+
+/** Un cuadro de la historia corta de barras (aviso de choque, 1.7):
+    posicion de la cancion en samples y nivel de cada barra en dB. */
+struct LymanHistFrame { juce::int64 t = -1; std::array<float, 28> db {}; };
 
 /**
     Blacklight Link (1.6): lista de las instancias de Lyman abiertas en el

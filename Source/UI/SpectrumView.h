@@ -1,5 +1,6 @@
 #pragma once
 #include "../SpectrumPeak.h"
+#include "../LymanLink.h"
 #include <JuceHeader.h>
 #include <array>
 #include <optional>
@@ -132,6 +133,18 @@ private:
     // tenue; la grafica en vivo es el "despues". Volumen igualado.
     juce::TextButton holdButton { "Hold" };
     float beforeOffsetDb = 0.0f;                    // ajuste de volumen (suavizado)
+    // Captura promediada: Hold junta ~3 s de senal (barras y curva, en
+    // potencia) en lugar de un solo instante, para no depender de si en ese
+    // cuadro pegaba el kick o no. Los cuadros en silencio no cuentan.
+    static constexpr float beforeAverageS = 3.0f;
+    bool   beforeCapturing = false;
+    float  beforeCapturedS = 0.0f, beforeElapsedS = 0.0f;
+    bool   beforeCurveLive = false;                 // la curva ya venia calculandose (vista Curve)
+    int    beforeCurveFrames = 0;
+    float  beforeCurveS = 0.0f;                     // tiempo que se sumo de curva
+    std::array<double, numBars> beforeBarPow {};
+    std::vector<double> beforeCurvePow;
+    void updateBeforeCapture();
     void toggleBefore();
     void drawBefore (juce::Graphics&, float tilt, bool showBars);
 
@@ -184,6 +197,14 @@ private:
     juce::String ghostLabel;
     void showGhostMenu();
     void updateGhost (bool wantCurve);
+    // Aviso de choque "al mismo tiempo" (1.7): por banda, que parte del
+    // tiempo este canal y el fantasma suenan fuertes a la vez (0..1, suavizado)
+    void updateClash();
+    float zoneClash (float lo, float hi) const;
+    std::array<float, numBars> clashFrac {};
+    juce::int64 clashLastT = -1;
+    std::vector<LymanHistFrame> histMine, histGhost;
+    static constexpr float clashShow = 0.35f;   // desde aqui se marca la banda
     void drawGhost (juce::Graphics&, float tilt, bool showBars, bool showSide);
 
     // Guide (zonas por instrumento). Se guarda con el proyecto.

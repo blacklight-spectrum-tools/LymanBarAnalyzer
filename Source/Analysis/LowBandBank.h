@@ -95,6 +95,8 @@ public:
                 }
                 const double a = std::abs (x);
                 ch.env = a > ch.env ? a : ch.env * band.decay;
+                ch.sq += x * x;          // energia sin caida lenta (aviso de choque)
+                ++ch.n;
             }
         }
     }
@@ -105,10 +107,22 @@ public:
         return bands[(size_t) band].ch[(size_t) channel].env;
     }
 
+    // Amplitud tipo seno (RMS * raiz de 2) desde la ultima llamada, y reinicia.
+    // Sigue rapido al nivel real (un bajo con sidechain baja de verdad en el
+    // golpe), a diferencia de getAmplitude, que cae despacio como medidor.
+    // Hilo de audio.
+    double takeRmsAmplitude (int band, int channel) noexcept
+    {
+        auto& ch = bands[(size_t) band].ch[(size_t) channel];
+        const double v = ch.n > 0 ? std::sqrt (2.0 * ch.sq / (double) ch.n) : 0.0;
+        ch.sq = 0.0; ch.n = 0;
+        return v;
+    }
+
 private:
     struct Section { double b0 = 0, b1 = 0, b2 = 0, a1 = 0, a2 = 0; };
     struct State   { double x1 = 0, x2 = 0, y1 = 0, y2 = 0; };
-    struct Channel { std::array<State, 3> state {}; double env = 0.0; };
+    struct Channel { std::array<State, 3> state {}; double env = 0.0, sq = 0.0; int n = 0; };
     struct Band
     {
         std::array<Section, 3> sec {};

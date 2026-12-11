@@ -67,6 +67,9 @@ public:
     {
         return (side ? curveSide : curveMid)[(size_t) point].load();
     }
+    // Pide calcular la curva un momento aunque la vista este en Barras
+    // (la usa Hold para capturar barras y curva a la vez)
+    void requestCurve() const noexcept { ghostCurveWantedMs.store (juce::Time::currentTimeMillis()); }
     static float getCurveFrequency (int point)
     {
         return 20.0f * std::pow (1000.0f, (float) point / (float) (numCurvePoints - 1));
@@ -86,7 +89,11 @@ public:
     // Escuchar una zona (clic en una zona de Guide, o Ctrl + clic en la
     // grafica): solo suena esa franja mientras se mantiene el clic. No es un
     // parametro: no se guarda, no se automatiza y nunca suena al exportar.
-    void startZoneListen (float loHz, float hiHz) { zoneLo.store (loHz); zoneHi.store (hiHz); zoneOn.store (true); }
+    void startZoneListen (float loHz, float hiHz)
+    {
+        if (wrapperType == wrapperType_Standalone) return;   // sin salida de audio
+        zoneLo.store (loHz); zoneHi.store (hiHz); zoneOn.store (true);
+    }
     void stopZoneListen()                         { zoneOn.store (false); }
     bool isZoneListening() const                  { return zoneOn.load() || zoneSounding.load(); }
     float getZoneLo() const                       { return zoneLo.load(); }
@@ -129,6 +136,17 @@ public:
     // Devuelve false si esa instancia ya no existe. Hilo de la interfaz.
     bool readGhost (int id, float* bars, float* curve, juce::String* name) const;
 
+    // --- Historia corta para el aviso de choque "al mismo tiempo" (1.7) ----
+    // Cada Lyman guarda sus barras de los ultimos segundos marcadas con la
+    // posicion de la cancion (samples del DAW). Asi dos canales se comparan
+    // en el mismo instante aunque un plugin tenga latencia. Solo con play.
+    using HistFrame = LymanHistFrame;
+    static constexpr int histFrames = 1024;                 // ~10 s a un cuadro cada 10 ms
+    // Copia los cuadros con t en [fromT, toT] (en orden). Hilo de la interfaz.
+    void copyHistory (std::vector<HistFrame>& out, juce::int64 fromT, juce::int64 toT) const;
+    bool copyGhostHistory (int id, std::vector<HistFrame>& out, juce::int64 fromT, juce::int64 toT) const;
+    juce::int64 latestHistoryTime() const noexcept;
+
     // Fantasma elegido en esta instancia (0 = ninguno). No es parametro; el
     // nombre se guarda en el estado para volver a encontrarlo al abrir.
     std::atomic<int> ghostId { 0 };
@@ -147,6 +165,11 @@ public:
 private:
     juce::SharedResourcePointer<LymanLink> link;
     int linkId = 0;
+    std::array<HistFrame, histFrames> hist;
+    std::atomic<int> histWrite { 0 };
+    std::array<float, 28> rawBarDb = [] { std::array<float, 28> a; a.fill (-100.0f); return a; }();   // barras sin suavizar (solo hilo de audio)
+    juce::int64 histLastT = -1;
+    void pushHistory (juce::int64 t);
     // Otra instancia que nos muestra como fantasma en Curve pide la curva
     // aunque esta no tenga ventana abierta (marca de tiempo, ms)
     mutable std::atomic<juce::int64> ghostCurveWantedMs { 0 };
@@ -219,6 +242,11 @@ private:
     void designZoneFilters (float lo, float hi);
     std::atomic<float> zoneLo { 20.0f }, zoneHi { 20000.0f };
     std::atomic<bool>  zoneOn { false }, zoneSounding { false };
+
+    // Standalone: microfono mono por un solo canal (ver processBlock)
+    void fixMonoInput (juce::AudioBuffer<float>& buffer);
+    int monoInput = 0;      // 0 = estereo normal, 1 = L a los dos, 2 = R a los dos
+    int monoPending = 0;    // muestras seguidas pidiendo el cambio
     float zoneGain = 0.0f, zoneCurLo = -1.0f, zoneCurHi = -1.0f;
     std::array<Biquad, 4> zoneFilters;   // HP, HP, LP, LP
     bool  listenSide = false;           // modo que esta sonando (cambia sin clic)

@@ -286,6 +286,8 @@ void BarSpectrumAnalyzerAudioProcessor::computeBars (SpectrumChannel& ch, int lo
             }
         }
 
+        if (lowChannel == 0)
+            rawBarDb[(size_t) barIdx] = db;      // sin suavizar (aviso de choque)
         float prev   = levels[(size_t) barIdx].load();
         float coeff  = (db > prev) ? attack : release;
         float smooth = prev + coeff * (db - prev);
@@ -524,6 +526,13 @@ void BarSpectrumAnalyzerAudioProcessor::processBlock (juce::AudioBuffer<float>& 
     if (numCh == 0)
         return;
 
+    // Standalone (1.7): un microfono mono suele entrar solo por un canal y el
+    // otro queda en silencio. Asi Fase lo veria "todo a un lado" y la suma
+    // saldria 6 dB baja. Si un canal esta mudo y el otro tiene senal por un
+    // rato, se copia el que suena al mudo (aqui no hay salida de audio).
+    if (wrapperType == wrapperType_Standalone && numCh >= 2)
+        fixMonoInput (buffer);
+
     // Con una sola entrada (mono) L y R son el mismo canal.
     const float* left  = buffer.getReadPointer (0);
     const float* right = buffer.getReadPointer (numCh > 1 ? 1 : 0);
@@ -535,6 +544,15 @@ void BarSpectrumAnalyzerAudioProcessor::processBlock (juce::AudioBuffer<float>& 
     bool finite = true;
     for (int s = 0; s < numSamples && finite; ++s)
         finite = std::isfinite (left[s]) && std::isfinite (right[s]);
+
+    // Posicion de la cancion al inicio del bloque (solo con play): para el
+    // aviso de choque, que compara dos canales en el mismo instante
+    juce::int64 songPos = -1;
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+            if (pos->getIsPlaying())
+                if (auto ts = pos->getTimeInSamples())
+                    songPos = *ts;
 
     if (finite)
     {
@@ -556,6 +574,9 @@ void BarSpectrumAnalyzerAudioProcessor::processBlock (juce::AudioBuffer<float>& 
             analyse (cl, cr, chans, n);
         }
     }
+
+    if (songPos >= 0)
+        pushHistory (songPos + numSamples);
 
     // El analisis siempre mide la senal tal como entro. El audio sale igual,
     // salvo mientras el boton de escucha esta presionado (Mono o Side), y
@@ -624,6 +645,38 @@ void BarSpectrumAnalyzerAudioProcessor::processBlock (juce::AudioBuffer<float>& 
         }
     }
     zoneSounding.store (zoneGain > 0.0f);
+
+    // Standalone (1.7): Lyman solo mide. La entrada suele ser un microfono o
+    // un cable virtual; sacarla por las bocinas haria retroalimentacion.
+    if (wrapperType == wrapperType_Standalone)
+        buffer.clear();
+}
+
+void BarSpectrumAnalyzerAudioProcessor::fixMonoInput (juce::AudioBuffer<float>& buffer)
+{
+    const int n = buffer.getNumSamples();
+    const float pl = buffer.getMagnitude (0, 0, n);
+    const float pr = buffer.getMagnitude (1, 0, n);
+
+    // "Mudo": debajo de -80 dBFS (ruido de una entrada sin conectar) y 40 dB
+    // por debajo del otro canal, que debe pasar de -60 dBFS
+    const float quiet = 1.0e-4f, loud = 1.0e-3f;
+    const int want = (pr < quiet && pl > loud && pl > 100.0f * pr) ? 1
+                   : (pl < quiet && pr > loud && pr > 100.0f * pl) ? 2 : 0;
+
+    // Con histeresis de ~0.3 s para no brincar en cada bloque. Cuando los dos
+    // canales quedan en silencio (una pausa) se conserva el modo anterior.
+    const bool bothQuiet = pl < loud && pr < loud;
+    if (want == monoInput || (bothQuiet && want == 0))
+        monoPending = 0;
+    else if ((monoPending += n) > (int) (0.3 * getSampleRate()))
+    {
+        monoInput = want;
+        monoPending = 0;
+    }
+
+    if (monoInput == 1)      buffer.copyFrom (1, 0, buffer, 0, 0, n);
+    else if (monoInput == 2) buffer.copyFrom (0, 0, buffer, 1, 0, n);
 }
 
 void BarSpectrumAnalyzerAudioProcessor::designZoneFilters (float lo, float hi)
@@ -788,6 +841,58 @@ std::vector<BarSpectrumAnalyzerAudioProcessor::LinkPeer> BarSpectrumAnalyzerAudi
         if (e.processor != this)
             out.push_back ({ e.id, e.processor->getLinkName() });
     return out;
+}
+
+void BarSpectrumAnalyzerAudioProcessor::pushHistory (juce::int64 t)
+{
+    // Un cuadro cada ~10 ms (bloques chicos no llenan la historia de mas).
+    // Si la cancion brinco hacia atras (loop, otra posicion) se graba igual.
+    const juce::int64 step = (juce::int64) (getSampleRate() > 0.0 ? getSampleRate() * 0.01 : 480.0);
+    if (histLastT >= 0 && t > histLastT && t - histLastT < step)
+        return;
+    histLastT = t;
+    const int w = histWrite.load (std::memory_order_relaxed);
+    auto& f = hist[(size_t) (w % histFrames)];
+    f.t = t;
+    // Nivel rapido: en graves la energia del filtro desde el cuadro anterior;
+    // arriba, la ultima FFT sin la caida lenta de las barras
+    for (int i = 0; i < numBars; ++i)
+        f.db[(size_t) i] = i < numLowBands ? juce::Decibels::gainToDecibels ((float) lowBank.takeRmsAmplitude (i, 0), -100.0f)
+                                           : rawBarDb[(size_t) i];
+    histWrite.store (w + 1, std::memory_order_release);
+}
+
+juce::int64 BarSpectrumAnalyzerAudioProcessor::latestHistoryTime() const noexcept
+{
+    const int w = histWrite.load (std::memory_order_acquire);
+    return w > 0 ? hist[(size_t) ((w - 1) % histFrames)].t : -1;
+}
+
+void BarSpectrumAnalyzerAudioProcessor::copyHistory (std::vector<HistFrame>& out, juce::int64 fromT, juce::int64 toT) const
+{
+    out.clear();
+    const int w = histWrite.load (std::memory_order_acquire);
+    const int first = juce::jmax (0, w - histFrames + 64);   // los mas viejos se pueden estar sobreescribiendo
+    for (int i = first; i < w; ++i)
+    {
+        const auto& f = hist[(size_t) (i % histFrames)];
+        if (f.t >= fromT && f.t <= toT)
+            out.push_back (f);
+    }
+    std::sort (out.begin(), out.end(), [] (const HistFrame& a, const HistFrame& b) { return a.t < b.t; });
+}
+
+bool BarSpectrumAnalyzerAudioProcessor::copyGhostHistory (int id, std::vector<HistFrame>& out, juce::int64 fromT, juce::int64 toT) const
+{
+    const juce::ScopedLock sl (link->lock);
+    for (const auto& e : link->entries)
+        if (e.id == id && e.processor != this)
+        {
+            e.processor->copyHistory (out, fromT, toT);
+            return true;
+        }
+    out.clear();
+    return false;
 }
 
 bool BarSpectrumAnalyzerAudioProcessor::readGhost (int id, float* bars, float* curve, juce::String* name) const

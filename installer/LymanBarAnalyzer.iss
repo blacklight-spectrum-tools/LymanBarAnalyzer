@@ -1,6 +1,9 @@
-﻿; Instalador de Lyman Bar Analyzer (Windows, VST3)
+﻿; Instalador de Lyman Bar Analyzer (Windows, VST3 + Standalone)
 ; Lo compila GitHub Actions con Inno Setup 6:
-;   iscc /DAppVersion=1.3.0 /DSourceVst3="ruta\Lyman Bar Analyzer.vst3" installer\LymanBarAnalyzer.iss
+;   iscc /DAppVersion=1.7.0 /DSourceVst3="ruta\Lyman Bar Analyzer.vst3" installer\LymanBarAnalyzer.iss
+; 1.7: si existe el .exe del standalone (target BarSpectrumAnalyzer_Standalone)
+; tambien se instala, con acceso en el menu Inicio. Si no existe, el
+; instalador sale igual que antes (solo VST3).
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -9,7 +12,27 @@
   #define SourceVst3 "..\build\BarSpectrumAnalyzer_artefacts\Release\VST3\Lyman Bar Analyzer.vst3"
 #endif
 
+#ifndef SourceStandalone
+  #define SourceStandalone SourcePath + "..\build\BarSpectrumAnalyzer_artefacts\Release\Standalone\Lyman Bar Analyzer.exe"
+#endif
+#if FileExists(SourceStandalone)
+  #define WithStandalone
+#endif
+
+; Manual en PDF (opcional en el instalador): docs\manual\ en el repo.
+; Se instala el del idioma elegido; si un PDF no existe, esa opcion no sale.
+#ifndef SourceManualEn
+  #define SourceManualEn SourcePath + "..\docs\manual\Lyman-Bar-Analyzer-Manual-EN.pdf"
+#endif
+#ifndef SourceManualEs
+  #define SourceManualEs SourcePath + "..\docs\manual\Lyman-Bar-Analyzer-Manual-ES.pdf"
+#endif
+#if FileExists(SourceManualEn) && FileExists(SourceManualEs)
+  #define WithManual
+#endif
+
 #define AppName "Lyman Bar Analyzer"
+#define AppDir "{commonpf64}\Blacklight Spectrum Tools\Lyman Bar Analyzer"
 #define Publisher "Blacklight Spectrum Tools"
 
 [Setup]
@@ -27,7 +50,11 @@ DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableReadyPage=no
 Uninstallable=yes
+#ifdef WithStandalone
+UninstallDisplayName={#AppName}
+#else
 UninstallDisplayName={#AppName} (VST3)
+#endif
 CreateUninstallRegKey=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
@@ -43,9 +70,27 @@ CloseApplications=no
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
+#ifdef WithManual
+[CustomMessages]
+english.TaskManual=Install the user manual (PDF) with a shortcut in the Start menu
+spanish.TaskManual=Instalar el manual de uso (PDF) con un acceso en el menú Inicio
+english.OpenManual=Open the manual now
+spanish.OpenManual=Abrir el manual ahora
+english.ManualName=Lyman Bar Analyzer Manual
+spanish.ManualName=Manual de Lyman Bar Analyzer
+
+[Tasks]
+Name: "manual"; Description: "{cm:TaskManual}"
+#endif
+
 [Messages]
+#ifdef WithStandalone
+english.ReadyLabel1=Lyman will be installed in your VST3 folder (C:\Program Files\Common Files\VST3), plus the standalone app (Start menu: Lyman Bar Analyzer). If you already have Lyman, the old version is replaced (your projects and settings are kept). Close your DAW before continuing, then rescan plug-ins.
+spanish.ReadyLabel1=Lyman se instalará en tu carpeta VST3 (C:\Program Files\Common Files\VST3), además de la app independiente (menú Inicio: Lyman Bar Analyzer). Si ya tienes Lyman, la versión anterior se reemplaza (tus proyectos y ajustes se conservan). Cierra tu DAW antes de continuar y después vuelve a buscar plugins.
+#else
 english.ReadyLabel1=Lyman will be installed in your VST3 folder (C:\Program Files\Common Files\VST3). If you already have Lyman, the old version is replaced (your projects and settings are kept). Close your DAW before continuing, then rescan plug-ins.
 spanish.ReadyLabel1=Lyman se instalará en tu carpeta VST3 (C:\Program Files\Common Files\VST3). Si ya tienes Lyman, la versión anterior se reemplaza (tus proyectos y ajustes se conservan). Cierra tu DAW antes de continuar y después vuelve a buscar plugins.
+#endif
 
 [InstallDelete]
 ; Antes de copiar, se borra la version anterior completa: la nueva queda
@@ -55,6 +100,32 @@ Type: filesandordirs; Name: "{commoncf64}\VST3\{#AppName}.vst3"
 [Files]
 ; El .vst3 es una carpeta (bundle): se copia completa
 Source: "{#SourceVst3}\*"; DestDir: "{commoncf64}\VST3\{#AppName}.vst3"; Flags: ignoreversion recursesubdirs createallsubdirs
+#ifdef WithStandalone
+; Standalone: mide el microfono, la entrada de linea o un cable virtual
+Source: "{#SourceStandalone}"; DestDir: "{#AppDir}"; Flags: ignoreversion
+
+#endif
+#ifdef WithManual
+Source: "{#SourceManualEn}"; DestDir: "{#AppDir}"; DestName: "Lyman-Bar-Analyzer-Manual.pdf"; Languages: english; Tasks: manual; Flags: ignoreversion
+Source: "{#SourceManualEs}"; DestDir: "{#AppDir}"; DestName: "Lyman-Bar-Analyzer-Manual.pdf"; Languages: spanish; Tasks: manual; Flags: ignoreversion
+#endif
+
+#if defined(WithStandalone) || defined(WithManual)
+[Icons]
+#endif
+#ifdef WithStandalone
+Name: "{commonprograms}\{#AppName}"; Filename: "{#AppDir}\{#AppName}.exe"
+#endif
+#ifdef WithManual
+Name: "{commonprograms}\{cm:ManualName}"; Filename: "{#AppDir}\Lyman-Bar-Analyzer-Manual.pdf"; Tasks: manual
+
+[Run]
+Filename: "{#AppDir}\Lyman-Bar-Analyzer-Manual.pdf"; Description: "{cm:OpenManual}"; Tasks: manual; Flags: postinstall shellexec skipifsilent unchecked nowait
+#endif
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{commoncf64}\VST3\{#AppName}.vst3"
+#if defined(WithStandalone) || defined(WithManual)
+Type: dirifempty; Name: "{#AppDir}"
+Type: dirifempty; Name: "{commonpf64}\{#Publisher}"
+#endif
