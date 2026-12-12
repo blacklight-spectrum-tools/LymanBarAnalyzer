@@ -30,6 +30,7 @@ Resources::Resources()
     bezTop   = img (BinaryData::bezel_top_png, BinaryData::bezel_top_pngSize);
     bezLeft  = img (BinaryData::bezel_left_png, BinaryData::bezel_left_pngSize);
     logo     = img (BinaryData::logo_png, BinaryData::logo_pngSize);
+    logoClean = img (BinaryData::logo_clean_png, BinaryData::logo_clean_pngSize);   // sin desgaste, para "Clean metal"
 
     grotesk  = juce::Typeface::createSystemTypefaceFor (BinaryData::SpaceGrotesk700_ttf, BinaryData::SpaceGrotesk700_ttfSize);
     mono     = juce::Typeface::createSystemTypefaceFor (BinaryData::SpaceMonoRegular_ttf, BinaryData::SpaceMonoRegular_ttfSize);
@@ -367,10 +368,58 @@ void drawEngraved (juce::Graphics& g, const juce::String& t, juce::Rectangle<flo
     g.drawText (t, r, j, false);
 }
 
+namespace
+{
+    // Reduce una imagen a w x h en mitades sucesivas (cada mitad promedia 2x2 pixeles) y un
+    // ultimo paso corto. Reducir 3x de un jalon salta pixeles y las letras delgadas del logo
+    // ("SPECTRUM TOOLS") salen cortadas (apunte de Ivan, 11 dic).
+    juce::Image downscaleSmooth (const juce::Image& src, int w, int h)
+    {
+        juce::Image cur = src;
+        while (cur.getWidth() / 2 >= w && cur.getHeight() / 2 >= h)
+            cur = cur.rescaled (cur.getWidth() / 2, cur.getHeight() / 2, juce::Graphics::highResamplingQuality);
+        if (cur.getWidth() != w || cur.getHeight() != h)
+            cur = cur.rescaled (w, h, juce::Graphics::highResamplingQuality);
+        return cur;
+    }
+}
+
 void drawLogo (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c)
 {
-    auto& L = res().logo;
+    // Con "Clean metal (no scratches)" el logo tambien va limpio (apunte de Ivan, 11 dic)
+    auto& L = Palette::cleanMetal() ? res().logoClean : res().logo;
+    if (! L.isValid() || r.isEmpty())
+        return;
+
+    // Mismo acomodo que RectanglePlacement::centred, alineado a pixeles fisicos de la pantalla
+    const float scale = juce::jmax (0.01f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    auto dest = juce::RectanglePlacement (juce::RectanglePlacement::centred)
+                    .appliedTo (L.getBounds().toFloat(), r);
+    const int pw = juce::jmax (1, juce::roundToInt (dest.getWidth() * scale));
+    const int ph = juce::jmax (1, juce::roundToInt (dest.getHeight() * scale));
+    dest = { std::round (dest.getX() * scale) / scale, std::round (dest.getY() * scale) / scale,
+             (float) pw / scale, (float) ph / scale };
+
+    // Copias reducidas en cache (solo se pinta en el hilo de la interfaz). Guarda varias para
+    // que dos ventanas de Lyman de distinto tamano no se pisen; se rehace si cambia el tamano,
+    // la escala de pantalla o el logo (normal / limpio)
+    struct Entry { const juce::Image* from = nullptr; juce::Image img; };
+    static Entry cache[4];
+    static int next = 0;
+    const juce::Image* hit = nullptr;
+    for (auto& e : cache)
+        if (e.from == &L && e.img.getWidth() == pw && e.img.getHeight() == ph)
+            hit = &e.img;
+    if (hit == nullptr)
+    {
+        auto& e = cache[next];
+        next = (next + 1) % 4;
+        e.from = &L;
+        e.img = (pw < L.getWidth()) ? downscaleSmooth (L, pw, ph) : L.rescaled (pw, ph, juce::Graphics::highResamplingQuality);
+        hit = &e.img;
+    }
+
     g.setColour (c);
-    g.drawImage (L, r, juce::RectanglePlacement::centred, true);
+    g.drawImage (*hit, dest, juce::RectanglePlacement::stretchToFit, true);
 }
 }

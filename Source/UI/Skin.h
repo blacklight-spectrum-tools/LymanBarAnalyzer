@@ -39,7 +39,7 @@ namespace Skin
         ~Resources() override { clearSingletonInstance(); }
 
         juce::Image chassis, chassisClean, btnLit, btnUnlit, tabLit, tabUnlit, display, thumb,
-                    bezTL, bezTop, bezLeft, logo;
+                    bezTL, bezTop, bezLeft, logo, logoClean;
         // Variantes por tema y acabado (se arman la primera vez que se piden)
         juce::Image chassisVar[6], btnUnlitGray, tabUnlitGray;
         juce::Typeface::Ptr grotesk, mono, monoBold;

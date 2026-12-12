@@ -30,6 +30,9 @@ juce_add_plugin(BarSpectrumAnalyzer
     PLUGIN_MANUFACTURER_CODE Blkt
     PLUGIN_CODE Lymn
     FORMATS VST3 Standalone
+    # Icono del standalone (.exe, barra de tareas, menu Inicio). El VST3 no lleva icono.
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon/lyman-icon.png"
+    ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon/lyman-icon.png"
     PRODUCT_NAME "Lyman Bar Analyzer")
 
 juce_generate_juce_header(BarSpectrumAnalyzer)
@@ -57,6 +60,7 @@ juce_add_binary_data(LymanSkin SOURCES
     assets/skin/bezel_top.png
     assets/skin/bezel_left.png
     assets/skin/logo.png
+    assets/skin/logo_clean.png
     assets/skin/SpaceGrotesk-700.ttf
     assets/skin/SpaceMono-Regular.ttf
     assets/skin/SpaceMono-Bold.ttf)

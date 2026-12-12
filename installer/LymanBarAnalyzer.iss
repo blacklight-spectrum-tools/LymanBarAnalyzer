@@ -31,6 +31,14 @@
   #define WithManual
 #endif
 
+; Icono (1.7): el del standalone, tambien para el instalador y el desinstalador
+#ifndef SourceIcon
+  #define SourceIcon SourcePath + "..\assets\icon\lyman.ico"
+#endif
+#if FileExists(SourceIcon)
+  #define WithIcon
+#endif
+
 #define AppName "Lyman Bar Analyzer"
 #define AppDir "{commonpf64}\Blacklight Spectrum Tools\Lyman Bar Analyzer"
 #define Publisher "Blacklight Spectrum Tools"
@@ -56,6 +64,10 @@ UninstallDisplayName={#AppName}
 UninstallDisplayName={#AppName} (VST3)
 #endif
 CreateUninstallRegKey=yes
+#ifdef WithIcon
+SetupIconFile={#SourceIcon}
+UninstallDisplayIcon={#AppDir}\lyman.ico
+#endif
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -105,6 +117,9 @@ Source: "{#SourceVst3}\*"; DestDir: "{commoncf64}\VST3\{#AppName}.vst3"; Flags: 
 Source: "{#SourceStandalone}"; DestDir: "{#AppDir}"; Flags: ignoreversion
 
 #endif
+#ifdef WithIcon
+Source: "{#SourceIcon}"; DestDir: "{#AppDir}"; Flags: ignoreversion
+#endif
 #ifdef WithManual
 Source: "{#SourceManualEn}"; DestDir: "{#AppDir}"; DestName: "Lyman-Bar-Analyzer-Manual.pdf"; Languages: english; Tasks: manual; Flags: ignoreversion
 Source: "{#SourceManualEs}"; DestDir: "{#AppDir}"; DestName: "Lyman-Bar-Analyzer-Manual.pdf"; Languages: spanish; Tasks: manual; Flags: ignoreversion
@@ -125,7 +140,7 @@ Filename: "{#AppDir}\Lyman-Bar-Analyzer-Manual.pdf"; Description: "{cm:OpenManua
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{commoncf64}\VST3\{#AppName}.vst3"
-#if defined(WithStandalone) || defined(WithManual)
+#if defined(WithStandalone) || defined(WithManual) || defined(WithIcon)
 Type: dirifempty; Name: "{#AppDir}"
 Type: dirifempty; Name: "{commonpf64}\{#Publisher}"
 #endif
