@@ -1,4 +1,4 @@
-# Lyman Bar Analyzer (VST3)
+# Lyman Bar Analyzer (VST3 + app independiente)
 
 **by Blacklight Spectrum Tools**
 
@@ -8,6 +8,7 @@ Analizador de espectro de referencia que muestra la energía por banda de
 frecuencia en **barras** (como un EQ gráfico) o en una **curva** detallada,
 para ver qué bandas sobresalen y por cuánto, y decidir qué comprimir o
 ecualizar. También revisa fase, ancho estéreo y volumen para streaming.
+Funciona como plugin VST3 en tu DAW o como app independiente.
 
 Nunca cambia tu mezcla: es un medidor. El único control que toca el audio
 es el botón de escucha Mono / Side, que solo funciona mientras escuchas y
@@ -27,8 +28,10 @@ instalador, la versión para Mac):
 
 Abre `Lyman-Bar-Analyzer-...-Windows-Setup.exe` y luego vuelve a buscar
 plugins en tu DAW. El instalador pone el plugin en
-`C:\Program Files\Common Files\VST3\` y se puede quitar desde
-Configuración de Windows → Aplicaciones.
+`C:\Program Files\Common Files\VST3\`, la app independiente en el menú
+Inicio y, si marcas la casilla, el manual de uso (PDF). Se instala encima de
+una versión anterior: tus proyectos y ajustes se conservan. Se puede quitar
+desde Configuración de Windows → Aplicaciones.
 
 > **Windows puede mostrar "Windows protegió tu PC".** El instalador todavía
 > no está firmado, así que SmartScreen no lo reconoce. Dale a
@@ -38,50 +41,71 @@ Configuración de Windows → Aplicaciones.
 ¿Prefieres copiarlo tú? Cada versión trae también un `.zip` con la carpeta
 `.vst3`.
 
-![Pestaña Spectrum, barras en vista M/S con Guide prendido: las barras que pasan la referencia se iluminan y dicen por cuántos dB, Side en cian, zonas de la mezcla arriba de la gráfica](docs/images/spectrum.png)
+**Manual de uso:** cada función explicada, con capturas:
+[Español](https://blacklightspectrumtools.com/lyman/manual/) ·
+[English](https://blacklightspectrumtools.com/en/lyman/manual/)
 
-![Pestaña Spectrum, estilo curva en vista M/S: Mid en morado, Side como sombra cian](docs/images/spectrum-curve.png)
+![Pestaña Spectrum, barras en vista M/S: las barras que pasan la referencia se iluminan y dicen por cuántos dB, Side en cian](docs/images/spectrum.png)
+
+![Estilo curva: las notas del kick y del bajo salen como picos separados](docs/images/spectrum-curve.png)
 
 ![Pestaña Phase: goniómetro, correlación de fase, revisión de graves en mono y balance L/R](docs/images/phase.png)
 
 ![Pestaña Master en el master: sonoridad integrada, True Peak, PLR y qué hace cada plataforma de streaming con tu nivel](docs/images/master.png)
 
-**Nuevo en la 1.6**
+**Nuevo en la 1.7**
 
-![Fantasma: el bajo (durazno) encima del kick, tomado de otro Lyman del mismo proyecto; la energía que comparten se sombrea](docs/images/ghost.png)
+![Aviso de choque: con Ghost prendido, una franja rayada magenta marca las bandas donde los dos canales suenan fuerte al mismo tiempo](docs/images/clash.png)
 
-![Techo de la gráfica en -18 dB: el número del techo se pinta amarillo y la barra que lo rebasa lleva una marca amarilla](docs/images/graph-top.png)
+![El mismo kick y bajo con sidechain: se turnan, así que no hay choque aunque sus espectros se encimen](docs/images/ghost.png)
 
-**Nuevo en la 1.5**
+![Hold: el promedio de 3 segundos queda como línea punteada menta, con el volumen igualado, y la gráfica en vivo es el "después"](docs/images/hold.png)
 
-![Guide en una pista de voz: zonas con nombre arriba de la gráfica; al pasar el mouse muestra su rango, qué hace y qué tan lejos está de la referencia](docs/images/guide.png)
+![Tilt Custom: tu propia pendiente y frecuencia pivote](docs/images/tilt-custom.png)
 
-![En un canal la pestaña Master se vuelve Loudness: sin tabla de streaming, con margen y dinámica de ese elemento](docs/images/loudness-channel.png)
+![Escuchar una zona: cuánto pesa en la mezcla, y la misma zona en el canal fantasma](docs/images/zone-weight.png)
 
-![Botón de escucha MONO fijo: marco amarillo alrededor de la ventana y MONO CHECK en lugar del logo; los exports nunca se afectan](docs/images/mono.png)
+![App independiente: mide un micrófono, una entrada de línea o lo que suena en tu PC](docs/images/standalone.png)
 
-![Menú de configuración rediseñado: velocidad de la curva, rango, peak hold, modo de escucha, temas de color y lecturas grandes](docs/images/settings-menu.png)
+![Metal limpio: el mismo chasis sin rayas](docs/images/clean-metal.png)
 
-![Tema Graphite: gris neutro para sesiones largas, con el lila de la marca solo donde importa](docs/images/graphite.png)
+![Graphite con metal limpio: gris neutro para sesiones largas](docs/images/graphite.png)
 
 **Más**
 
-![Lectura con el mouse en M/S: cuánto está el Side del Mid en esa frecuencia y qué significa](docs/images/ms-hover.png)
+![Guide: zonas por instrumento arriba de la gráfica; la zona se ilumina cuando algo suyo pasa la referencia](docs/images/guide.png)
 
-![Lectura con el mouse sobre la curva congelada: el kick en 60.2 Hz, su nota musical y qué tan lejos está de la referencia](docs/images/spectrum-hover.png)
+![En un canal la pestaña Master se vuelve Loudness: sin tabla de streaming, con margen y dinámica de ese elemento](docs/images/loudness-channel.png)
 
-![Aviso de fase por banda: marcas rojas en las bandas que se cancelarían al sumar a mono, con qué revisar](docs/images/phase-warning.png)
+![Botón de escucha MONO fijo: marco amarillo y MONO CHECK en la cabecera; los exports nunca se afectan](docs/images/mono.png)
 
-![Curva en M/S con hold infinito: las líneas finas son lo más fuerte que llegó cada frecuencia en toda la canción](docs/images/curve-hold.png)
+![Techo de la gráfica en -18 dB: el número del techo se pinta amarillo y la barra que lo rebasa lleva una marca amarilla](docs/images/graph-top.png)
+
+![Lectura del pico en Curve: el kick en 52.1 Hz, su nota musical y qué tan lejos está de la referencia](docs/images/spectrum-hover.png)
+
+![Lectura con el mouse en M/S: cuánto está el Side del Mid en esa frecuencia, con aviso de cancelación de fase y qué revisar](docs/images/ms-hover.png)
 
 ## Compatibilidad
 
 Plugin VST3 para **Windows**, compatible con cualquier DAW que cargue
 plugins VST3: FL Studio, Ableton Live, Cubase, Studio One, Reaper, Bitwig,
-Cakewalk, Reason 12+ y otros.
+Cakewalk, Reason 12+ y otros. También funciona sin DAW como app
+independiente.
 
 Probado hasta ahora en FL Studio. Están planeadas versiones para Pro Tools
 (AAX) y macOS (AU / VST3).
+
+**Requisitos del sistema**
+- Windows 10 u 11 de 64 bits, y un DAW que cargue VST3 de 64 bits (o la app
+  independiente).
+- Mínimo: procesador de 2 núcleos y 4 hilos, 4 GB de RAM y gráficos
+  integrados.
+- Recomendado: procesador de 4 núcleos y 8 hilos, y 8 GB de RAM.
+- Memoria: unos 150 MB con el primer Lyman del proyecto y 1–2 MB por cada
+  uno que agregues.
+- En un equipo modesto, cierra las ventanas de Lyman que no estés viendo:
+  medir con la ventana cerrada casi no usa procesador; lo que cuesta es
+  dibujar la gráfica.
 
 ## Funciones
 
@@ -109,8 +133,14 @@ Probado hasta ahora en FL Studio. Están planeadas versiones para Pro Tools
 - **Aviso de fase por banda:** marca roja en las bandas que se cancelarían
   al sumar a mono, con qué revisar (polaridad, retraso L/R, ensanchador).
   Ajustado para no saltar con estéreo normal (reverbs, pads).
-- Tilt (0 / 3 / 4.5 dB por octava) para juzgar el balance tonal. Usa 0
-  para poner el umbral de un compresor.
+- Tilt (0 / 3 / 4.5 dB por octava) para juzgar el balance tonal, o
+  **Custom**: tu propia pendiente (-3 a +9 dB por octava) y frecuencia
+  pivote (clic derecho en cualquier botón de TILT). Usa 0 para poner el
+  umbral de un compresor.
+- **Hold (antes / después):** guarda el promedio de los siguientes 3
+  segundos como una línea punteada menta (barras y curva), con el volumen
+  igualado, así comparas el tono y no el volumen. La gráfica en vivo es el
+  "después"; otro clic la borra.
 - Medidor de nivel L/R con zonas de intensidad (-12, -6 y -1 dB), lecturas
   de Peak, RMS y LUFS de corto plazo, y luz de CLIP que se queda encendida
   (clic para apagarla).
@@ -130,12 +160,20 @@ Probado hasta ahora en FL Studio. Están planeadas versiones para Pro Tools
 - **Escuchar una zona:** con Guide prendido, clic en el nombre de una zona
   (Growl, Mud...) y oyes solo ese rango. Ctrl + clic sostenido en la gráfica
   para oír una banda angosta alrededor del cursor, y arrastra para barrerla.
-  Es momentáneo, no se guarda en el proyecto y se apaga al exportar.
+  Mientras escuchas, Lyman dice cuánto pesa esa zona en la mezcla
+  (`22% of the mix · -6.6 dB vs total`) y, con Ghost prendido, la misma zona
+  en el otro canal. Es momentáneo, no se guarda en el proyecto y se apaga al
+  exportar.
 - **Fantasma (Ghost):** encima de tu gráfica, otro Lyman del mismo proyecto
   (por ejemplo, el bajo sobre el kick), elegido por el nombre de la pista,
   para ver dónde comparten frecuencias. El otro canal se ve en durazno y la
   energía que comparten se sombrea. Se reconecta solo al abrir el proyecto.
   Funciona entre plugins abiertos en el mismo proceso del DAW.
+- **Aviso de choque (con Ghost):** Lyman compara los dos canales instante
+  por instante, y una franja rayada magenta marca las bandas donde los dos
+  suenan fuerte *al mismo tiempo*; pasa el mouse para ver qué tan seguido.
+  Como mira el mismo instante, ve tu sidechain: un kick y un bajo que se
+  turnan casi no marcan choque, aunque sus espectros se encimen.
 - **Guide:** zonas por instrumento arriba de la gráfica (voz, kick, bajo /
   808, caja, guitarra, teclados o la mezcla completa). Se eligen solas por
   el nombre de la pista ("Lead Vox", "Kik", "808"...) o a mano. Al pasar el
@@ -182,12 +220,22 @@ Probado hasta ahora en FL Studio. Están planeadas versiones para Pro Tools
   descarga en tu navegador. Lyman nunca se conecta a internet.
 - Temas de color en el menú de configuración: **Blacklight**, **Graphite**
   (neutro, para sesiones largas) y **Dim** (cuartos oscuros), más avisos
-  aptos para daltonismo. Tu elección la comparten todos los Lyman que abras.
+  aptos para daltonismo y **Clean metal** (el chasis sin rayas). Tu elección
+  la comparten todos los Lyman que abras.
+- **User manual** en el menú de configuración: abre el manual en el sitio de
+  Blacklight, en español si tu Windows está en español y en inglés si no.
 - Modo de **lecturas grandes** para grabar pantalla y dar clases: números y
   etiquetas más grandes que se leen en un video comprimido.
 
-La ventana se puede redimensionar y recuerda su tamaño y la última pestaña
-abierta.
+La ventana se puede redimensionar (de 640 × 420 a 1920 × 1200) y recuerda
+su tamaño y la última pestaña abierta.
+
+**App independiente** (menú Inicio → Lyman Bar Analyzer): mide cualquier
+entrada sin DAW: un micrófono, una entrada de línea, o lo que suena en tu PC
+con un cable de audio virtual o la "Mezcla estéreo" de Windows. Elige la
+entrada en **Options** (arriba a la izquierda). Nunca manda sonido a tus
+bocinas, así que no hay retroalimentación. **Keep window on top** en el menú
+de configuración la deja flotando encima de otras apps.
 
 ## Uso
 
@@ -210,6 +258,18 @@ abierta.
 
 Todo lo de esta lista es para la versión **gratuita**. Sin fechas: cada
 versión sale cuando está probada en mezclas reales.
+
+**1.7 — publicada**
+
+- [x] Nueva imagen con los materiales de la serie Blacklight, más metal
+      limpio
+- [x] Aviso de choque medido en el mismo instante (ve tu sidechain)
+- [x] Hold (antes / después), promedio de 3 segundos con volumen igualado
+- [x] Tilt Custom (pendiente y pivote)
+- [x] Peso de la zona mientras la escuchas
+- [x] App independiente
+- [x] Manual de uso (español e inglés), en el sitio, en PDF y en el
+      instalador
 
 **1.6 — publicada**
 
@@ -246,15 +306,6 @@ versión sale cuando está probada en mezclas reales.
       al exportar)
 - [x] Aviso de fase por banda (marca roja donde una banda se cancelaría en
       mono)
-
-**1.7 — la siguiente**
-
-- [ ] Aviso de choque medido en el mismo instante (para que vea tu
-      sidechain): qué tan seguido dos canales suenan fuerte en la misma
-      banda al mismo tiempo
-- [ ] Nueva imagen: interfaz rediseñada con los materiales de la serie
-      Blacklight (mismo orden y mismas lecturas, más descansada con más
-      datos en pantalla)
 
 **Más adelante**
 
@@ -300,7 +351,9 @@ Si lo clonaste sin `--recurse-submodules` y la carpeta `JUCE/` está vacía,
 corre `git submodule update --init`.
 
 El plugin queda en
-`build/BarSpectrumAnalyzer_artefacts/Release/VST3/Lyman Bar Analyzer.vst3`.
+`build/BarSpectrumAnalyzer_artefacts/Release/VST3/Lyman Bar Analyzer.vst3`
+y la app independiente en
+`build/BarSpectrumAnalyzer_artefacts/Release/Standalone/Lyman Bar Analyzer.exe`.
 La compilación también intenta copiarlo a
 `C:\Program Files\Common Files\VST3\`; eso requiere permisos de
 administrador, así que un `Permission denied` al final solo significa que
