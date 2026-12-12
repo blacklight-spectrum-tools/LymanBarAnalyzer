@@ -35,8 +35,8 @@ jobs:
       - name: Configurar (CMake)
         run: cmake -S . -B build -A x64 -DLYMAN_COPY_AFTER_BUILD=OFF
 
-      - name: Compilar VST3
-        run: cmake --build build --config Release --target BarSpectrumAnalyzer_VST3 --parallel
+      - name: Compilar VST3 y Standalone
+        run: cmake --build build --config Release --target BarSpectrumAnalyzer_VST3 BarSpectrumAnalyzer_Standalone --parallel
 
       - name: Instalar Inno Setup
         run: choco install innosetup -y --no-progress
