@@ -18,6 +18,14 @@ option(LYMAN_COPY_AFTER_BUILD "Copy the VST3 to the system plug-in folder after 
 #   Lymn = Lyman Bar Analyzer
 # Codigos anteriores (siguen instalables en paralelo): v1.0 = Tudo/Bspa,
 # version de desarrollo "Bar Spectrum Analyzer Dev" = Tudo/Bsdv.
+# Formatos: en Mac se suma Audio Unit (AU) para Logic y GarageBand.
+# En Windows no cambia nada (VST3 + Standalone).
+if(APPLE)
+    set(LYMAN_FORMATS VST3 AU Standalone)
+else()
+    set(LYMAN_FORMATS VST3 Standalone)
+endif()
+
 juce_add_plugin(BarSpectrumAnalyzer
     COMPANY_NAME "Blacklight Spectrum Tools"
     BUNDLE_ID com.blacklightspectrumtools.lymanbaranalyzer
@@ -29,7 +37,11 @@ juce_add_plugin(BarSpectrumAnalyzer
     COPY_PLUGIN_AFTER_BUILD ${LYMAN_COPY_AFTER_BUILD}
     PLUGIN_MANUFACTURER_CODE Blkt
     PLUGIN_CODE Lymn
-    FORMATS VST3 Standalone
+    FORMATS ${LYMAN_FORMATS}
+    # Mac: la app independiente necesita permiso para usar el micro o la
+    # entrada de audio (macOS lo pide la primera vez). Windows lo ignora.
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Lyman measures the sound from your microphone or audio input. It never records or sends your audio."
     # Icono del standalone (.exe, barra de tareas, menu Inicio). El VST3 no lleva icono.
     ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon/lyman-icon.png"
     ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon/lyman-icon.png"

@@ -1,0 +1,92 @@
+# Compila Lyman Bar Analyzer para Mac: Audio Unit (Logic), VST3 y app
+# independiente, en un solo binario para Apple Silicon (M1...) e Intel.
+#  - Manual: pestana "Actions" -> "Build Mac" -> "Run workflow".
+#  - Es una version de PRUEBA sin firma de Apple: el zip trae LEEME-MAC.txt
+#    con los pasos para abrirla. La firma y el instalador .pkg vienen despues.
+name: Build Mac
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout (con JUCE)
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Version
+        id: version
+        run: |
+          v=$(sed -nE 's/^project\([^ ]+ VERSION ([0-9.]+)\).*/\1/p' CMakeLists.txt)
+          echo "version=${v}-mac-prueba" >> "$GITHUB_OUTPUT"
+          echo "Version: ${v}-mac-prueba"
+
+      - name: Configurar (CMake, universal M1 + Intel)
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DLYMAN_COPY_AFTER_BUILD=OFF
+          "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=10.13
+
+      - name: Compilar AU, VST3 y Standalone
+        run: cmake --build build --config Release --target BarSpectrumAnalyzer_AU BarSpectrumAnalyzer_VST3 BarSpectrumAnalyzer_Standalone --parallel 4
+
+      - name: Firma local (ad-hoc) y revisar que sea universal
+        run: |
+          A="build/BarSpectrumAnalyzer_artefacts/Release"
+          ls -la "$A" "$A/AU" "$A/VST3" "$A/Standalone"
+          for b in "$A/AU/Lyman Bar Analyzer.component" "$A/VST3/Lyman Bar Analyzer.vst3" "$A/Standalone/Lyman Bar Analyzer.app"; do
+            codesign --force --deep --sign - "$b"
+            codesign --verify --deep --verbose=1 "$b"
+          done
+          lipo -info "$A/AU/Lyman Bar Analyzer.component/Contents/MacOS/Lyman Bar Analyzer"
+          lipo -info "$A/VST3/Lyman Bar Analyzer.vst3/Contents/MacOS/Lyman Bar Analyzer"
+          lipo -info "$A/Standalone/Lyman Bar Analyzer.app/Contents/MacOS/Lyman Bar Analyzer"
+
+      - name: Validar el Audio Unit (auval, la prueba que hace Logic)
+        continue-on-error: true
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "build/BarSpectrumAnalyzer_artefacts/Release/AU/Lyman Bar Analyzer.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 3
+          auval -v aufx Lymn Blkt
+
+      - name: Armar zip de prueba
+        run: |
+          A="build/BarSpectrumAnalyzer_artefacts/Release"
+          D="Lyman-Bar-Analyzer-${{ steps.version.outputs.version }}"
+          mkdir -p "out/$D"
+          cp -R "$A/AU/Lyman Bar Analyzer.component" "$A/VST3/Lyman Bar Analyzer.vst3" "$A/Standalone/Lyman Bar Analyzer.app" "out/$D/"
+          cat > "out/$D/LEEME-MAC.txt" <<'TXT'
+          LYMAN BAR ANALYZER - VERSION DE PRUEBA PARA MAC (sin firma de Apple)
+
+          1) Quitar el bloqueo de descarga (Terminal, una sola vez):
+             xattr -dr com.apple.quarantine ~/Downloads/Lyman-Bar-Analyzer-*
+
+          2) Plugins (no piden contrasena, solo para tu usuario):
+             - "Lyman Bar Analyzer.component" -> ~/Library/Audio/Plug-Ins/Components   (Logic, GarageBand)
+             - "Lyman Bar Analyzer.vst3"      -> ~/Library/Audio/Plug-Ins/VST3         (Ableton, FL Studio, Reaper...)
+             En Finder: menu Ir -> Ir a la carpeta... y pega la ruta.
+
+          3) App independiente: arrastra "Lyman Bar Analyzer.app" a Aplicaciones.
+             La primera vez pide permiso para el micro: dale Permitir.
+
+          4) Logic: si no aparece, Logic Pro -> Configuracion -> Plug-in Manager
+             -> busca Blacklight -> "Reset & Rescan Selection".
+          TXT
+          sed -i '' 's/^          //' "out/$D/LEEME-MAC.txt"
+          cd out && ditto -c -k --keepParent "$D" "$D.zip" && ls -la
+
+      - name: Guardar para descargar
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lyman-Bar-Analyzer-${{ steps.version.outputs.version }}
+          path: out/*.zip
