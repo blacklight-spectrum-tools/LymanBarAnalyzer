@@ -309,6 +309,8 @@ void MasterView::drawLoudness (juce::Graphics& g)
         displayText (g, statDisplays[i], values[i]);
 }
 
+static float roundTp (float tp) { return std::round (tp * 10.0f) / 10.0f; }
+
 void MasterView::drawTruePeak (juce::Graphics& g)
 {
     const float tp = truePeak.getMaxDb();
@@ -320,8 +322,10 @@ void MasterView::drawTruePeak (juce::Graphics& g)
 
     if (! has)                      drawLed (g, tpLed, Palette::idle,   "No signal");
     else if (master && tp > 0.0f)   drawLed (g, tpLed, Palette::danger, "Clipping - lower the limiter ceiling");
-    else if (master && tp > -1.0f)  drawLed (g, tpLed, Palette::warn,   "Above -1 dBTP - may distort on streaming");
-    else if (master)                drawLed (g, tpLed, Palette::ok,     "Safe for streaming (below -1 dBTP)");
+    // 1.7.1: el aviso usa el mismo redondeo que el numero en pantalla (y que la
+    // tabla de streaming), asi -1.0 nunca sale "arriba" en un lado y "abajo" en otro
+    else if (master && roundTp (tp) > -1.0f)  drawLed (g, tpLed, Palette::warn, "Above -1 dBTP - may distort on streaming");
+    else if (master)                drawLed (g, tpLed, Palette::ok,     "Safe for streaming (at or below -1 dBTP)");
     else if (tp > 0.0f)             drawLed (g, tpLed, Palette::danger, "Over 0 dB - lower this channel");
     else if (tp > -3.0f)            drawLed (g, tpLed, Palette::warn,   "Little headroom on this channel");
     else                            drawLed (g, tpLed, Palette::ok,     "Headroom OK on this channel");
@@ -395,11 +399,14 @@ void MasterView::drawStreaming (juce::Graphics& g)
             }
             else if (pl.boost == 1)
             {
-                // Spotify sube, pero sin pasar de -1 dBTP
-                const float room  = juce::jmax (0.0f, -1.0f - tp);
+                // Spotify sube, pero sin pasar de -1 dBTP. Mismo redondeo que el
+                // indicador de True Peak (1.7.1)
+                const float tpR   = roundTp (tp);
+                const float room  = juce::jmax (0.0f, -1.0f - tpR);
                 const float boost = juce::jmin (diff, room);
                 if (boost < 0.05f)
-                    text = "no boost: peaks above -1 dBTP";
+                    text = tpR > -1.0f ? "no boost: peaks above -1 dBTP"
+                                       : "no boost: peaks already at -1 dBTP";
                 else
                     text = "turned up +" + juce::String (boost, 1) + " dB" + (boost < diff - 0.05f ? " (limited by peaks)" : "");
             }

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Instalador .pkg de Lyman Bar Analyzer para Mac.
+     "Personalizar" muestra las tres casillas, todas marcadas por omision
+     (decision de Ivan, 16 dic 2026). LYMAN_VERSION lo cambia el workflow. -->
+<installer-gui-script minSpecVersion="2">
+    <title>Lyman Bar Analyzer LYMAN_VERSION</title>
+    <organization>com.blacklightspectrumtools</organization>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+    <options customize="allow" require-scripts="false" hostArchitectures="arm64,x86_64" rootVolumeOnly="true"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <volume-check>
+        <allowed-os-versions>
+            <os-version min="10.13"/>
+        </allowed-os-versions>
+    </volume-check>
+
+    <choices-outline>
+        <line choice="au"/>
+        <line choice="vst3"/>
+        <line choice="app"/>
+    </choices-outline>
+
+    <choice id="au" visible="true" start_selected="true" title="Audio Unit (AU)"
+            description="Para Logic Pro y GarageBand. / For Logic Pro and GarageBand. → /Library/Audio/Plug-Ins/Components">
+        <pkg-ref id="com.blacklightspectrumtools.lyman.au"/>
+    </choice>
+    <choice id="vst3" visible="true" start_selected="true" title="VST3"
+            description="Para Ableton Live, FL Studio, Reaper, Cubase, Studio One y otros DAW con VST3. / For any DAW that loads VST3. → /Library/Audio/Plug-Ins/VST3">
+        <pkg-ref id="com.blacklightspectrumtools.lyman.vst3"/>
+    </choice>
+    <choice id="app" visible="true" start_selected="true" title="App independiente / Standalone app"
+            description="Mide sin abrir tu DAW: micrófono o entrada de audio. / Measure without opening your DAW: microphone or audio input. → /Applications">
+        <pkg-ref id="com.blacklightspectrumtools.lyman.app"/>
+    </choice>
+
+    <pkg-ref id="com.blacklightspectrumtools.lyman.au" version="LYMAN_VERSION" onConclusion="none">lyman-au.pkg</pkg-ref>
+    <pkg-ref id="com.blacklightspectrumtools.lyman.vst3" version="LYMAN_VERSION" onConclusion="none">lyman-vst3.pkg</pkg-ref>
+    <pkg-ref id="com.blacklightspectrumtools.lyman.app" version="LYMAN_VERSION" onConclusion="none">lyman-app.pkg</pkg-ref>
+</installer-gui-script>

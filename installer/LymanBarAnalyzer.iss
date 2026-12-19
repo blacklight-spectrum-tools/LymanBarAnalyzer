@@ -4,6 +4,9 @@
 ; 1.7: si existe el .exe del standalone (target BarSpectrumAnalyzer_Standalone)
 ; tambien se instala, con acceso en el menu Inicio. Si no existe, el
 ; instalador sale igual que antes (solo VST3).
+; 1.7.1: la app independiente es opcional (casilla marcada por omision) y hay
+; una casilla de acceso en el escritorio (desmarcada). Si alguien la desmarca
+; al actualizar, se quita la app de una version anterior.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -82,7 +85,6 @@ CloseApplications=no
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
-#ifdef WithManual
 [CustomMessages]
 english.TaskManual=Install the user manual (PDF) with a shortcut in the Start menu
 spanish.TaskManual=Instalar el manual de uso (PDF) con un acceso en el menú Inicio
@@ -90,15 +92,28 @@ english.OpenManual=Open the manual now
 spanish.OpenManual=Abrir el manual ahora
 english.ManualName=Lyman Bar Analyzer Manual
 spanish.ManualName=Manual de Lyman Bar Analyzer
+english.TaskStandalone=Standalone app: measure without opening your DAW (microphone, line input or what your PC is playing)
+spanish.TaskStandalone=App independiente: mide sin abrir tu DAW (micrófono, entrada de línea o lo que suena en tu PC)
+english.TaskDesktop=Desktop shortcut for the app
+spanish.TaskDesktop=Acceso directo de la app en el escritorio
+english.GroupOptional=Optional:
+spanish.GroupOptional=Opcional:
 
+#if defined(WithStandalone) || defined(WithManual)
 [Tasks]
-Name: "manual"; Description: "{cm:TaskManual}"
+#endif
+#ifdef WithStandalone
+Name: "standalone"; Description: "{cm:TaskStandalone}"; GroupDescription: "{cm:GroupOptional}"
+Name: "standalone\desktopicon"; Description: "{cm:TaskDesktop}"; GroupDescription: "{cm:GroupOptional}"; Flags: unchecked
+#endif
+#ifdef WithManual
+Name: "manual"; Description: "{cm:TaskManual}"; GroupDescription: "{cm:GroupOptional}"
 #endif
 
 [Messages]
 #ifdef WithStandalone
-english.ReadyLabel1=Lyman will be installed in your VST3 folder (C:\Program Files\Common Files\VST3), plus the standalone app (Start menu: Lyman Bar Analyzer). If you already have Lyman, the old version is replaced (your projects and settings are kept). Close your DAW before continuing, then rescan plug-ins.
-spanish.ReadyLabel1=Lyman se instalará en tu carpeta VST3 (C:\Program Files\Common Files\VST3), además de la app independiente (menú Inicio: Lyman Bar Analyzer). Si ya tienes Lyman, la versión anterior se reemplaza (tus proyectos y ajustes se conservan). Cierra tu DAW antes de continuar y después vuelve a buscar plugins.
+english.ReadyLabel1=Lyman will be installed in your VST3 folder (C:\Program Files\Common Files\VST3), plus the options you chose. If you already have Lyman, the old version is replaced (your projects and settings are kept). Close your DAW before continuing, then rescan plug-ins.
+spanish.ReadyLabel1=Lyman se instalará en tu carpeta VST3 (C:\Program Files\Common Files\VST3), más las opciones que elegiste. Si ya tienes Lyman, la versión anterior se reemplaza (tus proyectos y ajustes se conservan). Cierra tu DAW antes de continuar y después vuelve a buscar plugins.
 #else
 english.ReadyLabel1=Lyman will be installed in your VST3 folder (C:\Program Files\Common Files\VST3). If you already have Lyman, the old version is replaced (your projects and settings are kept). Close your DAW before continuing, then rescan plug-ins.
 spanish.ReadyLabel1=Lyman se instalará en tu carpeta VST3 (C:\Program Files\Common Files\VST3). Si ya tienes Lyman, la versión anterior se reemplaza (tus proyectos y ajustes se conservan). Cierra tu DAW antes de continuar y después vuelve a buscar plugins.
@@ -108,13 +123,18 @@ spanish.ReadyLabel1=Lyman se instalará en tu carpeta VST3 (C:\Program Files\Com
 ; Antes de copiar, se borra la version anterior completa: la nueva queda
 ; limpia, sin archivos viejos dentro del .vst3
 Type: filesandordirs; Name: "{commoncf64}\VST3\{#AppName}.vst3"
+#ifdef WithStandalone
+; Si al actualizar se desmarca la app, se quita la de la version anterior
+Type: files; Name: "{#AppDir}\{#AppName}.exe"; Tasks: not standalone
+Type: files; Name: "{commonprograms}\{#AppName}.lnk"; Tasks: not standalone
+#endif
 
 [Files]
 ; El .vst3 es una carpeta (bundle): se copia completa
 Source: "{#SourceVst3}\*"; DestDir: "{commoncf64}\VST3\{#AppName}.vst3"; Flags: ignoreversion recursesubdirs createallsubdirs
 #ifdef WithStandalone
 ; Standalone: mide el microfono, la entrada de linea o un cable virtual
-Source: "{#SourceStandalone}"; DestDir: "{#AppDir}"; Flags: ignoreversion
+Source: "{#SourceStandalone}"; DestDir: "{#AppDir}"; Tasks: standalone; Flags: ignoreversion
 
 #endif
 #ifdef WithIcon
@@ -129,7 +149,8 @@ Source: "{#SourceManualEs}"; DestDir: "{#AppDir}"; DestName: "Lyman-Bar-Analyzer
 [Icons]
 #endif
 #ifdef WithStandalone
-Name: "{commonprograms}\{#AppName}"; Filename: "{#AppDir}\{#AppName}.exe"
+Name: "{commonprograms}\{#AppName}"; Filename: "{#AppDir}\{#AppName}.exe"; Tasks: standalone
+Name: "{commondesktop}\{#AppName}"; Filename: "{#AppDir}\{#AppName}.exe"; Tasks: standalone\desktopicon
 #endif
 #ifdef WithManual
 Name: "{commonprograms}\{cm:ManualName}"; Filename: "{#AppDir}\Lyman-Bar-Analyzer-Manual.pdf"; Tasks: manual

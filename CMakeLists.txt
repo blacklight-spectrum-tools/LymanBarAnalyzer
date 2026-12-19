@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.15)
-project(BarSpectrumAnalyzer VERSION 1.7.0)
+project(BarSpectrumAnalyzer VERSION 1.7.1)
 
 # --------------------------------------------------------------------------
 # JUCE viene como submodulo de git en ./JUCE
