@@ -1,4 +1,4 @@
-# Lyman Bar Analyzer (VST3 + app independiente)
+# Lyman Bar Analyzer (VST3 + AU + app independiente)
 
 **by Blacklight Spectrum Tools**
 
@@ -18,18 +18,18 @@ se apaga solo al exportar.
 gratis se queda gratis.
 
 Lyman es gratis. Si te sirve, puedes apoyar su desarrollo (firmar el
-instalador, la versión para Mac):
+instalador de Windows, los siguientes plugins):
 
 [![Apoya a Lyman en Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/blacklightspectrumtools)
 
 ## Descargar
 
-**[Descarga la versión más reciente (instalador para Windows)](https://github.com/blacklight-spectrum-tools/LymanBarAnalyzer/releases/latest)**
+**[Descarga la versión más reciente (instaladores para Windows y Mac)](https://github.com/blacklight-spectrum-tools/LymanBarAnalyzer/releases/latest)**
 
-Abre `Lyman-Bar-Analyzer-...-Windows-Setup.exe` y luego vuelve a buscar
+**Windows:** abre `Lyman-Bar-Analyzer-...-Windows-Setup.exe` y luego vuelve a buscar
 plugins en tu DAW. El instalador pone el plugin en
 `C:\Program Files\Common Files\VST3\`, la app independiente en el menú
-Inicio y, si marcas la casilla, el manual de uso (PDF). Se instala encima de
+Inicio (opcional, viene marcada) y, si marcas la casilla, el manual de uso (PDF). Se instala encima de
 una versión anterior: tus proyectos y ajustes se conservan. Se puede quitar
 desde Configuración de Windows → Aplicaciones.
 
@@ -37,6 +37,12 @@ desde Configuración de Windows → Aplicaciones.
 > no está firmado, así que SmartScreen no lo reconoce. Dale a
 > **Más información → Ejecutar de todas formas**. GitHub arma el
 > instalador automáticamente a partir del código de este repositorio.
+
+**Mac (Apple Silicon e Intel, macOS 10.13 o posterior):** abre
+`Lyman-Bar-Analyzer-...-Mac.pkg`. Está firmado y notarizado por Apple, así
+que se instala sin avisos. En **Personalizar** eliges el Audio Unit (Logic
+Pro, GarageBand), el VST3 y la app independiente; las tres vienen marcadas.
+También hay un `-Mac-manual.zip` para copiar los archivos tú.
 
 ¿Prefieres copiarlo tú? Cada versión trae también un `.zip` con la carpeta
 `.vst3`.
@@ -87,16 +93,13 @@ desde Configuración de Windows → Aplicaciones.
 
 ## Compatibilidad
 
-Plugin VST3 para **Windows**, compatible con cualquier DAW que cargue
-plugins VST3: FL Studio, Ableton Live, Cubase, Studio One, Reaper, Bitwig,
-Cakewalk, Reason 12+ y otros. También funciona sin DAW como app
-independiente.
-
-Probado hasta ahora en FL Studio. Están planeadas versiones para Pro Tools
-(AAX) y macOS (AU / VST3).
+Compatible con cualquier DAW que cargue VST3 (Windows y Mac) o Audio Unit
+(AU) (Mac). También como app independiente (Standalone), sin DAW. ¿Pro
+Tools? Todavía no: usa AAX.
 
 **Requisitos del sistema**
-- Windows 10 u 11 de 64 bits, y un DAW que cargue VST3 de 64 bits (o la app
+- Windows 10 u 11 de 64 bits, o macOS 10.13 o posterior en una Mac con
+  Apple Silicon o Intel; y un DAW que cargue VST3 o AU de 64 bits (o la app
   independiente).
 - Mínimo: procesador de 2 núcleos y 4 hilos, 4 GB de RAM y gráficos
   integrados.
@@ -310,7 +313,7 @@ versión sale cuando está probada en mezclas reales.
 **Más adelante**
 
 - [ ] Vista de 31 bandas ISO
-- [ ] macOS (AU y VST3)
+- [x] macOS (AU y VST3), desde la 1.7.1
 
 Ideas y comentarios son bienvenidos en
 [Issues](https://github.com/blacklight-spectrum-tools/LymanBarAnalyzer/issues).
@@ -363,3 +366,11 @@ tienes que copiar la carpeta `.vst3` a mano (o usar
 Las versiones anteriores (la 1.0 y "Bar Spectrum Analyzer Dev") usan otros
 identificadores de plugin, así que pueden seguir instaladas junto a Lyman y
 tus proyectos viejos las siguen encontrando.
+
+## Licencia
+
+Gratis para uso personal y comercial: tus canciones y mezclas son tuyas. No
+se vale revender Lyman ni subir el instalador a otros sitios; comparte el
+link del sitio o de este repositorio. El código es público para que puedas
+revisarlo, pero no es código abierto. Texto completo:
+[blacklightspectrumtools.com/licencia](https://blacklightspectrumtools.com/licencia/).

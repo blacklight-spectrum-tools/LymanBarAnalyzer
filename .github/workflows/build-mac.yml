@@ -2,6 +2,8 @@
 # independiente, en un solo binario para Apple Silicon (M1...) e Intel, y arma
 # el instalador .pkg con las tres casillas (todas marcadas).
 #  - Manual: pestana "Actions" -> "Build Mac" -> "Run workflow".
+#  - Al subir un tag de version (v1.7.1...): ademas sube el .pkg y el zip a la
+#    Release en borrador que crea "Build Windows" con el mismo tag.
 #  - Firma y notarizacion: solo si el repo tiene estos secretos (Settings ->
 #    Secrets and variables -> Actions). Los pone Ivan; nadie mas los ve:
 #      MAC_CERTS_P12        .p12 en base64 del certificado "Developer ID
@@ -19,9 +21,12 @@ name: Build Mac
 
 on:
   workflow_dispatch:
+  push:
+    tags:
+      - "v*"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -204,6 +209,21 @@ jobs:
         with:
           name: Lyman-Bar-Analyzer-${{ steps.version.outputs.label }}-Mac
           path: out/*
+
+      - name: Subir a la Release (solo con tag)
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # La Release (borrador) la crea Build Windows; se espera a que exista
+          # para no crear dos borradores con el mismo tag.
+          for i in $(seq 1 40); do
+            gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 && break
+            echo "Esperando la Release $TAG ($i/40)..."; sleep 30
+          done
+          gh release upload "$TAG" out/* -R "$GITHUB_REPOSITORY" --clobber
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name'
 
       - name: Borrar el llavero temporal
         if: always() && env.HAS_CERTS == 'true'
