@@ -4,9 +4,12 @@
 #  - Manual: pestana "Actions" -> "Build Mac" -> "Run workflow".
 #  - Firma y notarizacion: solo si el repo tiene estos secretos (Settings ->
 #    Secrets and variables -> Actions). Los pone Ivan; nadie mas los ve:
-#      MAC_CERTS_P12        .p12 en base64 con los certificados "Developer ID
-#                           Application" y "Developer ID Installer" (con su llave)
-#      MAC_CERTS_PASSWORD   contrasena de ese .p12
+#      MAC_CERTS_P12        .p12 en base64 del certificado "Developer ID
+#                           Application" con su llave (firma plugins y app)
+#      MAC_INSTALLER_P12    .p12 en base64 del "Developer ID Installer" con su
+#                           llave (firma el .pkg). Apple pide una solicitud por
+#                           certificado, por eso son dos llaves y dos .p12
+#      MAC_CERTS_PASSWORD   contrasena de los dos .p12 (la misma)
 #      APPLE_ID             correo de la cuenta de Apple Developer
 #      APPLE_TEAM_ID        Team ID (10 caracteres, en developer.apple.com -> Membership)
 #      APPLE_APP_PASSWORD   contrasena especifica de app (appleid.apple.com)
@@ -64,6 +67,7 @@ jobs:
         if: env.HAS_CERTS == 'true'
         env:
           P12: ${{ secrets.MAC_CERTS_P12 }}
+          P12_INST: ${{ secrets.MAC_INSTALLER_P12 }}
           P12_PW: ${{ secrets.MAC_CERTS_PASSWORD }}
         run: |
           KC="$RUNNER_TEMP/firma.keychain-db"
@@ -71,15 +75,18 @@ jobs:
           security create-keychain -p "$KP" "$KC"
           security set-keychain-settings -lut 3600 "$KC"
           security unlock-keychain -p "$KP" "$KC"
-          echo "$P12" | base64 --decode > "$RUNNER_TEMP/certs.p12"
-          security import "$RUNNER_TEMP/certs.p12" -k "$KC" -P "$P12_PW" -T /usr/bin/codesign -T /usr/bin/productbuild -T /usr/bin/productsign
-          rm -f "$RUNNER_TEMP/certs.p12"
+          for s in P12 P12_INST; do
+            [ -n "${!s}" ] || continue
+            echo "${!s}" | base64 --decode > "$RUNNER_TEMP/certs.p12"
+            security import "$RUNNER_TEMP/certs.p12" -k "$KC" -P "$P12_PW" -T /usr/bin/codesign -T /usr/bin/productbuild -T /usr/bin/productsign
+            rm -f "$RUNNER_TEMP/certs.p12"
+          done
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KP" "$KC" > /dev/null
           security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
           APP_ID=$(security find-identity -v -p codesigning "$KC" | sed -nE 's/.*"(Developer ID Application:[^"]+)".*/\1/p' | head -1)
           INST_ID=$(security find-identity -v "$KC" | sed -nE 's/.*"(Developer ID Installer:[^"]+)".*/\1/p' | head -1)
           if [ -z "$APP_ID" ] || [ -z "$INST_ID" ]; then
-            echo "::error::El .p12 debe traer los dos certificados: Developer ID Application y Developer ID Installer"
+            echo "::error::Faltan certificados: MAC_CERTS_P12 (Developer ID Application) y MAC_INSTALLER_P12 (Developer ID Installer)"
             exit 1
           fi
           echo "APP_ID=$APP_ID" >> "$GITHUB_ENV"
