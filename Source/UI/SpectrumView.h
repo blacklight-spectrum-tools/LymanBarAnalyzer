@@ -44,6 +44,12 @@ class SpectrumView : public juce::Component
 {
 public:
     explicit SpectrumView (BarSpectrumAnalyzerAudioProcessor&);
+
+    // Prueba de concepto: curva "filamento" (el color sigue la energia, se calienta rapido y se enfria lento)
+    bool filamentCurve = false;
+    bool filamentViolet = false;   // variante "luz negra": violeta oscuro -> lila -> blanco
+    juce::Rectangle<float> getPlotAreaForTest() const { return plotArea; }
+    bool noteFamily = false;       // prototipo: al pasar el mouse por un pico, marca su familia de armonicos
     ~SpectrumView() override;
 
     void paint (juce::Graphics&) override;
@@ -214,6 +220,9 @@ private:
     // otro canal (o vista Curve) = curva del cambio alrededor de la referencia.
     juce::SharedResourcePointer<blacklight::link::Bus> linkBus;
     std::array<float, numBars> planckBand {};
+    std::array<float, 240> filamentHeat {};       // calor por punto de la curva (0..1)
+    juce::Colour filamentColour (float heat) const;
+    void drawNoteFamily (juce::Graphics&, float tilt);
     std::array<float, blacklight::link::kPoints> planckCurve {};
     float planckAlpha = 0.0f;
     bool  planckSameTrack = false;

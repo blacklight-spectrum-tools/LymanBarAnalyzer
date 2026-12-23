@@ -1400,6 +1400,8 @@ void SpectrumView::paint (juce::Graphics& g)
     drawZoneListen (g);
     // Mientras se escucha una zona, la lectura del mouse se esconde (estorbaba
     // con el aviso; la franja ya dice que suena)
+    if (noteFamily && ! showBars && ! audioProcessor.isZoneListening())
+        drawNoteFamily (g, tilt);
     if (! audioProcessor.isZoneListening())
         drawHover (g, tilt, refDb, showBars, showSide, barWidth, barGap);
 
@@ -1646,6 +1648,137 @@ void SpectrumView::drawHover (juce::Graphics& g, float tilt, float refDb, bool s
     g.setFont (juce::FontOptions (11.0f));
 }
 
+juce::Colour SpectrumView::filamentColour (float heat) const
+{
+    // Escala de cuerpo negro de la serie: rojo apagado -> naranja -> amarillo -> casi blanco
+    static const juce::Colour warm[] = { juce::Colour (0xff4a1206), juce::Colour (0xffb8300e), juce::Colour (0xffff7a1a),
+                                         juce::Colour (0xffffc35a), juce::Colour (0xfffff3dc) };
+    // Variante luz negra (la marca): violeta oscuro -> morado -> lila -> casi blanco
+    static const juce::Colour uv[] = { juce::Colour (0xff2a1250), juce::Colour (0xff5a2aa8), juce::Colour (0xff9a6cf0),
+                                       juce::Colour (0xffd8c0ff), juce::Colour (0xfffaf4ff) };
+    const auto* stops = filamentViolet ? uv : warm;
+    const float x = juce::jlimit (0.0f, 1.0f, heat) * 4.0f;
+    const int i = juce::jmin (3, (int) x);
+    return stops[i].interpolatedWith (stops[i + 1], x - (float) i);
+}
+
+// La familia de la nota: el pico bajo el mouse, su fundamental y sus armonicos.
+// Ensena que un pico en 220 Hz puede ser parte del mismo bajo de 55 Hz.
+void SpectrumView::drawNoteFamily (juce::Graphics& g, float tilt)
+{
+    if (! hoverPos.has_value() || ! plotArea.contains (*hoverPos)) return;
+    const auto plot = plotArea;
+    auto freqToX = [&] (float hz) { return plot.getX() + std::log (hz / 20.0f) / std::log (1000.0f) * plot.getWidth(); };
+    auto dbToY   = [&] (float db) { return juce::jmap (juce::jlimit (minDb, maxDb, db), minDb, maxDb, plot.getBottom(), plot.getY()); };
+
+    const int n = frozen ? frozenPeakCount : audioProcessor.getPeaks (peakBuf);
+    const auto& peaks = frozen ? frozenPeaks : peakBuf;
+    if (n <= 0) return;
+
+    // 1) el pico mas cercano al mouse (hasta 1/3 de octava)
+    const float mouseHz = 20.0f * std::pow (1000.0f, juce::jlimit (0.0f, 1.0f, (hoverPos->x - plot.getX()) / plot.getWidth()));
+    int hov = -1; float best = 1.0f / 3.0f;
+    for (int i = 0; i < n; ++i)
+    {
+        const float d = std::abs (std::log2 (peaks[(size_t) i].hz / mouseHz));
+        if (d < best && peaks[(size_t) i].db > minDb) { best = d; hov = i; }
+    }
+    if (hov < 0) return;
+    const float fHov = peaks[(size_t) hov].hz, dbHov = peaks[(size_t) hov].db;
+
+    // pico que coincide con una frecuencia (tolerancia ~1/4 de semitono + margen de la FFT en graves)
+    auto findPeak = [&] (float hz) -> int
+    {
+        const float tol = juce::jmax (0.015f, 0.8f / hz);   // relativo (~1/4 de semitono; en graves, ~1 Hz)
+        int r = -1; float bd = tol;
+        for (int i = 0; i < n; ++i)
+        {
+            const float d = std::abs (peaks[(size_t) i].hz / hz - 1.0f);
+            if (d < bd) { bd = d; r = i; }
+        }
+        return r;
+    };
+
+    // 2) la fundamental: de los divisores 1..6, el que explica mejor la serie (fraccion de armonicos
+    //    1..8 presentes), con pico propio y no mucho mas bajo que el pico del mouse
+    float f0 = fHov; int harmonicOfHov = 1; float bestFrac = -1.0f;
+    for (int k = 1; k <= 6; ++k)
+    {
+        const float cand = fHov / (float) k;
+        if (cand < 20.0f) break;
+        const int pi = k == 1 ? hov : findPeak (cand);
+        if (pi < 0 || peaks[(size_t) pi].db < dbHov - 24.0f) continue;
+        const float base = peaks[(size_t) pi].hz;
+        int present = 0, expected = 0;
+        for (int m = 1; m <= 8 && base * (float) m < 20000.0f; ++m)
+        {
+            ++expected;
+            const int hpi = findPeak (base * (float) m);
+            if (hpi >= 0 && peaks[(size_t) hpi].db > peaks[(size_t) pi].db - 45.0f) ++present;
+        }
+        const float frac = expected > 0 ? (float) present / (float) expected : 0.0f;
+        if (frac > bestFrac + 0.05f || (frac >= bestFrac - 0.05f && k > harmonicOfHov && frac >= 0.6f))
+        { bestFrac = frac; f0 = base; harmonicOfHov = k; }
+    }
+    if (bestFrac < 0.5f) { f0 = fHov; harmonicOfHov = 1; }
+    const float f0Db = peaks[(size_t) juce::jmax (0, findPeak (f0))].db;
+
+    // 3) dibujar la familia: punto lleno = armonico presente, aro = falta
+    const auto famCol = Palette::side;   // cian: se distingue del lila de las barras/curva
+    int found = 0;
+    for (int m = 1; m <= 10 && f0 * (float) m < 20000.0f; ++m)
+    {
+        const float hz = f0 * (float) m;
+        const float x = freqToX (hz);
+        const int pi = findPeak (hz);
+        if (pi >= 0 && peaks[(size_t) pi].db > f0Db - 45.0f)
+        {
+            ++found;
+            const float y = dbToY (peaks[(size_t) pi].db + tilt * std::log2 (peaks[(size_t) pi].hz / pivotHz));
+            g.setColour (famCol.withAlpha (0.18f));
+            g.drawVerticalLine (juce::roundToInt (x), y, plot.getBottom());
+            const float r = m == 1 ? 5.0f : 3.6f;
+            g.setColour (famCol);
+            g.fillEllipse (x - r, y - r, r * 2, r * 2);
+            if (m <= 8)
+            {
+                g.setFont (juce::FontOptions (fs (9.5f), juce::Font::bold));
+                // la etiqueta va abajo del punto, para no chocar con los "+dB" de arriba
+                g.drawText (m == 1 ? juce::String ("1") : juce::String::charToString (0x00d7) + juce::String (m),
+                            juce::Rectangle<float> (x - 14.0f, y + r + 2.0f, 28.0f, 12.0f), juce::Justification::centred, false);
+            }
+        }
+        else if (m <= 8)
+        {
+            g.setColour (famCol.withAlpha (0.45f));
+            g.drawEllipse (x - 3.0f, plot.getBottom() - 9.0f, 6.0f, 6.0f, 1.0f);
+        }
+    }
+
+    // 4) explicacion
+    const juce::String note = noteName (f0);
+    const juce::String f0Txt = f0 < 1000.0f ? juce::String (juce::roundToInt (f0)) : frequencyLabel (f0);
+    juce::String l1 = "HARMONIC FAMILY  " + note + "  " + f0Txt + " Hz  ·  " + juce::String (found) + " harmonics";
+    juce::String l2;
+    if (harmonicOfHov > 1)
+    {
+        static const char* ord[] = { "", "1st", "2nd", "3rd", "4th", "5th", "6th" };
+        l2 = juce::String (bestFrac < 0.75f ? "Probably: this" : "This") + " peak (" + juce::String (juce::roundToInt (fHov)) + " Hz) is the " + ord[harmonicOfHov] + " harmonic of " + note
+           + ": part of the same sound, not a separate problem.";
+    }
+    else
+        l2 = "Dots = its harmonics. Cutting one changes the tone of this note.";
+    g.setFont (juce::FontOptions (fs (10.5f), juce::Font::bold));
+    const float w = juce::jmax (juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), l1),
+                                juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), l2)) + 20.0f;
+    const auto box = juce::Rectangle<float> (plot.getRight() - w - 8.0f, plot.getY() + 8.0f, w, 36.0f);
+    g.setColour (Palette::background.withAlpha (0.85f)); g.fillRoundedRectangle (box, 4.0f);
+    g.setColour (famCol.withAlpha (0.6f)); g.drawRoundedRectangle (box, 4.0f, 1.0f);
+    g.setColour (famCol); g.drawText (l1, box.withHeight (18.0f).reduced (10.0f, 0.0f), juce::Justification::centredLeft, false);
+    g.setFont (juce::FontOptions (fs (10.0f)));
+    g.setColour (Palette::text); g.drawText (l2, box.withTrimmedTop (17.0f).withHeight (17.0f).reduced (10.0f, 0.0f), juce::Justification::centredLeft, false);
+}
+
 void SpectrumView::drawCurve (juce::Graphics& g, bool side, float tilt, float refDb)
 {
     using P = BarSpectrumAnalyzerAudioProcessor;
@@ -1709,8 +1842,34 @@ void SpectrumView::drawCurve (juce::Graphics& g, bool side, float tilt, float re
         g.restoreState();
     }
 
-    g.setColour ((side ? Palette::side : Palette::barOver).withAlpha (0.9f));
-    g.strokePath (line, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    if (filamentCurve && ! side)
+    {
+        // Filamento: un solo degradado horizontal; el color de cada punto sale de su energia
+        // con la escala de cuerpo negro. Calor: sube rapido, baja lento (como el alambre).
+        juce::ColourGradient grad (filamentColour (0.0f), plot.getX(), 0.0f, filamentColour (0.0f), plot.getRight(), 0.0f, false);
+        grad.clearColours();
+        for (int i = 0; i < P::numCurvePoints; i += 3)
+        {
+            // el maximo del tramo, para que un pico angosto no se quede apagado
+            float peakDb = dbs[(size_t) i];
+            for (int j = juce::jmax (0, i - 1); j <= juce::jmin (P::numCurvePoints - 1, i + 1); ++j) peakDb = juce::jmax (peakDb, dbs[(size_t) j]);
+            const float target = juce::jlimit (0.0f, 1.0f, (peakDb - (refDb - 30.0f)) / 34.0f);
+            auto& h = filamentHeat[(size_t) i];
+            h = target > h ? h + (target - h) * 0.5f : juce::jmax (target, h - 0.035f);
+            grad.addColour (juce::jlimit (0.0, 1.0, (double) ((pts[(size_t) i].x - plot.getX()) / plot.getWidth())), filamentColour (h));
+        }
+        // Resplandor falso: dos trazos anchos y transparentes debajo (sin desenfoque real)
+        g.setGradientFill (grad);
+        g.setOpacity (0.20f);
+        g.strokePath (line, juce::PathStrokeType (5.0f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
+        g.setOpacity (1.0f);
+        g.strokePath (line, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    else
+    {
+        g.setColour ((side ? Palette::side : Palette::barOver).withAlpha (0.9f));
+        g.strokePath (line, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
 
     // Hold infinito: linea fina con el maximo de la curva en toda la cancion
     if (audioProcessor.apvts.getRawParameterValue ("peakHold")->load() > 0.5f)
