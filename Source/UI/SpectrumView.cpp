@@ -1104,6 +1104,7 @@ void SpectrumView::paint (juce::Graphics& g)
 
     // Barras, peak hold y dB por encima de la referencia
     const bool compactNumbers = barWidth < Palette::big (21.0f, 30.0f);
+    updatePlanckLink();
 
     // Curva: sombras (Mid, y Side encima en M/S) y "+dB" por zona
     if (! showBars)
@@ -1193,7 +1194,7 @@ void SpectrumView::paint (juce::Graphics& g)
         }
 
         // Cuantos dB pasa la referencia (el dato para el threshold del compresor)
-        if (over)
+        if (over && ! planckLabelsBand (i))
         {
             const float amount = db - refDb;
             const auto text = "+" + (compactNumbers ? juce::String (juce::roundToInt (amount))
@@ -1372,6 +1373,7 @@ void SpectrumView::paint (juce::Graphics& g)
     updateGhost (! showBars);
     updateClash();
     drawGhost (g, tilt, showBars, showSide);
+    drawPlanckLink (g, tilt, showBars, refDb);
     updateBeforeCapture();
     drawBefore (g, tilt, showBars);
 
@@ -2557,4 +2559,199 @@ void SpectrumView::drawBefore (juce::Graphics& g, float tilt, bool showBars)
     const juce::String txt = "BEFORE" + (std::abs (off) >= 0.1f ? "  (level matched " + juce::String (off > 0 ? "+" : "") + juce::String (off, 1) + " dB)"
                                                                  : juce::String());
     g.drawText (txt, legend.withTrimmedLeft (17.0f * k), juce::Justification::centredLeft);
+}
+
+//==============================================================================
+// Blacklight Link con Planck (1.8)
+
+void SpectrumView::updatePlanckLink()
+{
+    using namespace blacklight::link;
+    planckAlpha = 0.0f;
+
+    if (! linkBus->isOpen())
+    {
+        const auto t = juce::Time::getMillisecondCounter();
+        if (t - linkRetryMs < 2000) return;          // reintenta abrir el buzon cada 2 s
+        linkRetryMs = t;
+        if (! linkBus->tryOpen()) return;
+    }
+
+    const auto now = nowMs();
+    const auto myTrack = audioProcessor.getTrackName();
+    Snapshot s, best;
+    bool found = false, bestSame = false;
+    juce::int64 bestAge = 0;
+
+    for (int i = 0; i < kSlots; ++i)
+    {
+        if (! linkBus->read (i, s, now)) continue;
+        if (s.product != kPlanck || (s.flags & hasCurve) == 0 || (s.flags & bypassed) != 0) continue;
+        const auto age = now - s.lastEditMs;
+        if (s.lastEditMs <= 0 || age < -500 || age > 2000) continue;
+        const bool same = myTrack.isNotEmpty() && s.trackName() == myTrack;
+        // El del mismo canal gana; despues, el que se movio mas reciente
+        if (! found || (same && ! bestSame) || (same == bestSame && age < bestAge))
+        {
+            best = s; found = true; bestSame = same; bestAge = age;
+        }
+    }
+    if (! found) return;
+
+    // Lleno mientras se mueve y 1 s despues; luego se desvanece en 1 s
+    planckAlpha = bestAge <= 1000 ? 1.0f : juce::jlimit (0.0f, 1.0f, 1.0f - (float) (bestAge - 1000) / 1000.0f);
+    planckSameTrack = bestSame;
+    planckTrack = best.trackName();
+    std::copy (std::begin (best.curveDb), std::end (best.curveDb), planckCurve.begin());
+
+    // Cambio por banda de Lyman: promedio de los puntos de la curva dentro de la banda
+    for (int b = 0; b < numBars; ++b)
+    {
+        const float lo = audioProcessor.getBandFrequency (b), hi = audioProcessor.getBandFrequency (b + 1);
+        double sum = 0.0; int n = 0;
+        for (int q = 0; q < kPoints; ++q)
+        {
+            const float f = pointHz (q);
+            if (f >= lo && f < hi) { sum += best.curveDb[q]; ++n; }
+        }
+        if (n == 0)   // banda mas angosta que la separacion de puntos: interpolar en el centro
+        {
+            const float c = std::sqrt (lo * hi);
+            const float pos = std::log (c / 20.0f) / std::log (1000.0f) * (float) (kPoints - 1);
+            const int k0 = juce::jlimit (0, kPoints - 1, (int) pos), k1 = juce::jmin (kPoints - 1, k0 + 1);
+            const float t = pos - (float) k0;
+            sum = best.curveDb[k0] * (1.0f - t) + best.curveDb[k1] * t; n = 1;
+        }
+        planckBand[(size_t) b] = (float) (sum / n);
+    }
+}
+
+void SpectrumView::drawPlanckLink (juce::Graphics& g, float tilt, bool showBars, float refDb)
+{
+    using namespace blacklight::link;
+    if (planckAlpha <= 0.0f) return;
+    const float a = planckAlpha;
+    const auto plot = plotArea;
+    const juce::Colour boostCol = Palette::barOver, cutCol = Palette::side;
+
+    auto dbToY = [&] (float db) { return juce::jmap (juce::jlimit (minDb, maxDb, db), minDb, maxDb, plot.getBottom(), plot.getY()); };
+    auto freqToX = [&] (float hz) { return plot.getX() + std::log (hz / 20.0f) / std::log (1000.0f) * plot.getWidth(); };
+    const float sk = Palette::big (1.0f, 1.35f);
+    auto numText = [] (float d) { return (d > 0.0f ? "+" : juce::String (juce::CharPointer_UTF8 ("\xe2\x88\x92"))) + juce::String (std::abs (d), 1); };
+
+    if (showBars && planckSameTrack)
+    {
+        const float barGap   = juce::jmax (1.0f, plot.getWidth() * 0.004f);
+        const float barWidth = (plot.getWidth() - barGap * (float) (numBars - 1)) / (float) numBars;
+        const float textH = Palette::big (13.0f, 18.0f);
+        for (int i = 0; i < numBars; ++i)
+        {
+            const float d = planckBand[(size_t) i];
+            if (std::abs (d) < 0.3f) continue;
+            const float centreHz = std::sqrt (audioProcessor.getBandFrequency (i) * audioProcessor.getBandFrequency (i + 1));
+            const float db  = barDb (i) + tilt * std::log2 (centreHz / pivotHz);
+            if (db <= minDb) continue;
+            const float x = plot.getX() + (float) i * (barWidth + barGap);
+            const float top = dbToY (db);
+            float labelTop = top;
+            if (d > 0.0f)
+            {
+                // Lo que Planck le sumo a esta banda: la punta de la barra, rayada
+                const auto r = juce::Rectangle<float> (x, top, barWidth, juce::jmax (1.5f, dbToY (db - d) - top));
+                g.setColour (boostCol.withAlpha (0.9f * a));
+                g.fillRect (r);
+                juce::Graphics::ScopedSaveState ss (g);
+                g.reduceClipRegion (r.toNearestInt());
+                g.setColour (juce::Colours::white.withAlpha (0.45f * a));
+                for (float hx = r.getX() - r.getHeight(); hx < r.getRight(); hx += 4.0f * sk)
+                    g.drawLine (hx, r.getBottom(), hx + r.getHeight(), r.getY(), 1.2f * sk);
+                // Donde estaria la barra sin Planck
+                g.setColour (juce::Colours::white.withAlpha (0.85f * a));
+                g.fillRect (r.getX(), r.getBottom() - 0.75f * sk, r.getWidth(), 1.5f * sk);
+            }
+            else
+            {
+                // Lo que Planck le quito: caja cian vacia encima de la barra
+                const float y0 = dbToY (db - d);   // d < 0: arriba de la barra
+                const auto r = juce::Rectangle<float> (x, y0, barWidth, juce::jmax (1.5f, top - y0));
+                g.setColour (cutCol.withAlpha (0.18f * a));
+                g.fillRect (r);
+                g.setColour (cutCol.withAlpha (0.95f * a));
+                g.drawRect (r, 1.2f * sk);
+                labelTop = y0;
+            }
+            if (std::abs (d) >= 0.5f)
+            {
+                g.setColour ((d > 0.0f ? boostCol : cutCol).withAlpha (a));
+                g.setFont (juce::FontOptions (fs (10.5f), juce::Font::bold));
+                g.drawText (numText (d), juce::Rectangle<float> (x - 12.0f, juce::jmax (plot.getY(), labelTop - textH - 3.0f), barWidth + 24.0f, textH),
+                            juce::Justification::centred);
+            }
+        }
+    }
+    else
+    {
+        // Curva del cambio alrededor de la linea de referencia: arriba lila (sube), abajo cian (baja)
+        juce::Path line, area;
+        const float yRef = dbToY (refDb);
+        float maxUp = 0.0f, maxDown = 0.0f, upHz = 0.0f, downHz = 0.0f;
+        for (int p = 0; p < kPoints; ++p)
+        {
+            const float d = planckCurve[(size_t) p];
+            const float x = freqToX (pointHz (p)), y = dbToY (refDb + d);
+            if (p == 0) { line.startNewSubPath (x, y); area.startNewSubPath (x, yRef); }
+            line.lineTo (x, y); area.lineTo (x, y);
+            if (d > maxUp)   { maxUp = d;   upHz = pointHz (p); }
+            if (d < maxDown) { maxDown = d; downHz = pointHz (p); }
+        }
+        area.lineTo (plot.getRight(), yRef); area.closeSubPath();
+        {
+            juce::Graphics::ScopedSaveState ss (g);
+            g.reduceClipRegion (juce::Rectangle<float> (plot.getX(), plot.getY(), plot.getWidth(), yRef - plot.getY()).toNearestInt());
+            g.setColour (boostCol.withAlpha (0.30f * a)); g.fillPath (area);
+            g.setColour (boostCol.withAlpha (a));         g.strokePath (line, juce::PathStrokeType (2.0f * sk));
+        }
+        {
+            juce::Graphics::ScopedSaveState ss (g);
+            g.reduceClipRegion (juce::Rectangle<float> (plot.getX(), yRef, plot.getWidth(), plot.getBottom() - yRef).toNearestInt());
+            g.setColour (cutCol.withAlpha (0.25f * a)); g.fillPath (area);
+            g.setColour (cutCol.withAlpha (a));         g.strokePath (line, juce::PathStrokeType (2.0f * sk));
+        }
+        g.setFont (juce::FontOptions (fs (10.5f), juce::Font::bold));
+        const float textH = Palette::big (13.0f, 18.0f);
+        // Etiqueta con fondo oscuro para que se lea encima de las barras
+        auto tag = [&] (const juce::String& t, juce::Colour c, float hz, float y)
+        {
+            const float tw = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), t) + 12.0f * sk;
+            const auto r = juce::Rectangle<float> (juce::jlimit (plot.getX() + 2.0f, plot.getRight() - tw - 2.0f, freqToX (hz) - tw * 0.5f),
+                                                   juce::jlimit (plot.getY() + 2.0f, plot.getBottom() - textH - 2.0f, y), tw, textH);
+            g.setColour (Palette::background.withAlpha (0.78f * a)); g.fillRoundedRectangle (r, 3.0f * sk);
+            g.setColour (c.withAlpha (a)); g.drawText (t, r, juce::Justification::centred, false);
+        };
+        if (maxUp >= 0.5f)
+            tag (numText (maxUp) + " dB  " + frequencyLabel (upHz) + "Hz", boostCol, upHz, dbToY (refDb + maxUp) - textH - 4.0f);
+        if (maxDown <= -0.5f)
+            tag (numText (maxDown) + " dB  " + frequencyLabel (downHz) + "Hz", cutCol, downHz, dbToY (refDb + maxDown) + 4.0f);
+    }
+
+    // Leyenda arriba a la izquierda: de donde viene y que significa cada color
+    {
+        g.setFont (juce::FontOptions (fs (10.5f), juce::Font::bold));
+        const float rowH = 14.0f * sk, sw = 8.0f * sk, gap = 4.0f * sk;
+        float x = plot.getX() + 8.0f;
+        const float y = plot.getY() + 6.0f + (frozen ? rowH + 2.0f : 0.0f);
+        const juce::String who = "PLANCK" + (planckTrack.isNotEmpty() && ! planckSameTrack ? " " + juce::String (juce::CharPointer_UTF8 ("\xc2\xb7")) + " " + planckTrack.toUpperCase() : juce::String());
+        auto item = [&] (const juce::String& t, juce::Colour c, bool box)
+        {
+            if (box) { g.setColour (c.withAlpha (a)); g.fillRect (x, y + rowH * 0.5f - sw * 0.5f, sw, sw); x += sw + gap; }
+            g.setColour (c.withAlpha (a));
+            const float w = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), t) + 2.0f;
+            g.drawText (t, juce::Rectangle<float> (x, y, w, rowH), juce::Justification::centredLeft);
+            x += w + 10.0f * sk;
+        };
+        item (who, Palette::text, false);
+        item ("BOOST", boostCol, true);
+        item ("CUT", cutCol, true);
+        g.setFont (juce::FontOptions (11.0f));
+    }
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include "../SpectrumPeak.h"
 #include "../LymanLink.h"
+#include "../BlacklightLink.h"
 #include <JuceHeader.h>
 #include <array>
 #include <optional>
@@ -206,6 +207,21 @@ private:
     std::vector<LymanHistFrame> histMine, histGhost;
     static constexpr float clashShow = 0.35f;   // desde aqui se marca la banda
     void drawGhost (juce::Graphics&, float tilt, bool showBars, bool showSide);
+
+    // Blacklight Link con Planck (1.8): al mover una perilla de Planck, Lyman
+    // pinta lo que sube (lila) y lo que baja (cian), con el numero; se
+    // desvanece 1-2 s despues de soltar. Mismo canal = sobre las barras;
+    // otro canal (o vista Curve) = curva del cambio alrededor de la referencia.
+    juce::SharedResourcePointer<blacklight::link::Bus> linkBus;
+    std::array<float, numBars> planckBand {};
+    std::array<float, blacklight::link::kPoints> planckCurve {};
+    float planckAlpha = 0.0f;
+    bool  planckSameTrack = false;
+    juce::String planckTrack;
+    juce::uint32 linkRetryMs = 0;
+    void updatePlanckLink();
+    void drawPlanckLink (juce::Graphics&, float tilt, bool showBars, float refDb);
+    bool planckLabelsBand (int i) const { return planckAlpha > 0.05f && planckSameTrack && std::abs (planckBand[(size_t) i]) >= 0.5f; }
 
     // Guide (zonas por instrumento). Se guarda con el proyecto.
     juce::TextButton guideButton { "Guide" };

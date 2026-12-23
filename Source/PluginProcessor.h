@@ -108,6 +108,7 @@ public:
 
     // Pestana abierta la ultima vez (para que el editor la recuerde al reabrirse)
     std::atomic<int> lastTab { 0 };
+    std::atomic<bool> quickCheckOn { false };   // 1.8: Revision rapida abierta
 
     // Ventanas abiertas (la curva solo se calcula si alguien la esta viendo)
     std::atomic<int> editorsOpen { 0 };

@@ -64,6 +64,7 @@ BarSpectrumAnalyzerAudioProcessorEditor::BarSpectrumAnalyzerAudioProcessorEditor
     addChildComponent (spectrumView);
     addChildComponent (phaseView);
     addChildComponent (masterView);
+    masterView.onGoToTab = [this] (int i) { showTab (i); };
 
     showTab (juce::jlimit (0, 2, audioProcessor.lastTab.load()));
 
