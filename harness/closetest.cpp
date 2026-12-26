@@ -84,6 +84,12 @@ static void scenario (const char* title, bool twoInstances, bool deleteWindowWit
     ed->setSize (640, 420); pump (300);
     ed->setSize (845, 555); pump (300);
 
+    step ("editor de 1x1 (como si el DAW lo encogiera al cerrar)");
+    ed->setBounds (0, 0, 1, 1); win->setSize (1, 1); ed->repaint(); pump (400);
+    { juce::Image im (juce::Image::ARGB, 4, 4, true); juce::Graphics g (im); ed->setBounds (0, 0, 2, 2); ed->paintEntireComponent (g, true); }
+    step ("editor de 0x0");
+    ed->setBounds (0, 0, 0, 0); pump (300);
+    ed->setSize (845, 555); pump (300);
     step ("ventana minimizada / tamano casi cero");
     win->setMinimised (true); pump (300);
     win->setMinimised (false); pump (300);
