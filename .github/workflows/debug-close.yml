@@ -1,0 +1,32 @@
+# Depuracion: prueba de cierre de Lyman en Windows (solo rama debug-cierre-windows)
+name: Debug cierre Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ debug-cierre-windows ]
+
+jobs:
+  closetest:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+      - name: Configurar
+        run: cmake -S . -B build -A x64 -DLYMAN_COPY_AFTER_BUILD=OFF -DLYMAN_CLOSETEST=ON
+      - name: Compilar plugin (genera JuceHeader) y prueba
+        run: |
+          cmake --build build --config Release --target BarSpectrumAnalyzer --parallel
+          cmake --build build --config Release --target LymanCloseTest --parallel
+      - name: Correr prueba de cierre
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Recurse build -Filter LymanCloseTest.exe | Select-Object -First 1
+          Write-Host "Ejecutable: $($exe.FullName)"
+          $p = Start-Process -FilePath $exe.FullName -NoNewWindow -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+          if (-not $p.WaitForExit(180000)) { Write-Host "*** No termino en 3 min ***"; Stop-Process -Id $p.Id -Force }
+          Get-Content out.txt; Get-Content err.txt
+          Write-Host "Codigo de salida: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { exit 1 }

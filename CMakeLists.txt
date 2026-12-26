@@ -96,3 +96,20 @@ target_link_libraries(BarSpectrumAnalyzer
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+# Prueba de cierre (solo depuracion; apagada por defecto y no va en el instalador)
+option(LYMAN_CLOSETEST "Build the close/teardown test" OFF)
+if(LYMAN_CLOSETEST)
+    juce_add_console_app(LymanCloseTest PRODUCT_NAME "LymanCloseTest")
+    target_sources(LymanCloseTest PRIVATE harness/closetest.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp
+        Source/UI/SpectrumView.cpp Source/UI/PhaseView.cpp Source/UI/MasterView.cpp Source/UI/Skin.cpp)
+    target_compile_definitions(LymanCloseTest PRIVATE JucePlugin_Name="Lyman Bar Analyzer" JucePlugin_VersionString="1.8.0"
+        JucePlugin_Manufacturer="Blacklight Spectrum Tools" JucePlugin_IsSynth=0 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+        _USE_MATH_DEFINES=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_include_directories(LymanCloseTest PRIVATE ${CMAKE_BINARY_DIR}/BarSpectrumAnalyzer_artefacts/JuceLibraryCode)
+    if(MSVC)
+        target_compile_options(LymanCloseTest PRIVATE /utf-8)
+    endif()
+    target_link_libraries(LymanCloseTest PRIVATE LymanSkin juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+endif()
+

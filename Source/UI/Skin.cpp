@@ -448,8 +448,10 @@ namespace
     // ("SPECTRUM TOOLS") salen cortadas (apunte de Ivan, 11 dic).
     juce::Image downscaleSmooth (const juce::Image& src, int w, int h)
     {
+        // Nunca menos de 1x1: con 0 el ciclo no terminaba (la imagen llegaba a 0x0 y 0/2 >= 0 siempre)
+        w = juce::jmax (1, w); h = juce::jmax (1, h);
         juce::Image cur = src;
-        while (cur.getWidth() / 2 >= w && cur.getHeight() / 2 >= h)
+        while (cur.isValid() && cur.getWidth() / 2 >= w && cur.getHeight() / 2 >= h)
             cur = cur.rescaled (cur.getWidth() / 2, cur.getHeight() / 2, juce::Graphics::highResamplingQuality);
         if (cur.getWidth() != w || cur.getHeight() != h)
             cur = cur.rescaled (w, h, juce::Graphics::highResamplingQuality);
