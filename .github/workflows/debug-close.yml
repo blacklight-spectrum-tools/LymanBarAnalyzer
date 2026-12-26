@@ -1,4 +1,4 @@
-# Depuracion: prueba de cierre de Lyman en Windows (solo rama debug-cierre-windows)
+# Depuracion: pruebas de cierre de Lyman en Windows (solo rama debug-cierre-windows)
 name: Debug cierre Windows
 
 on:
@@ -9,24 +9,33 @@ on:
 jobs:
   closetest:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
         with:
           submodules: recursive
+          fetch-depth: 0
       - name: Configurar
         run: cmake -S . -B build -A x64 -DLYMAN_COPY_AFTER_BUILD=OFF -DLYMAN_CLOSETEST=ON
-      - name: Compilar plugin (genera JuceHeader) y prueba
-        run: |
-          cmake --build build --config Release --target BarSpectrumAnalyzer --parallel
-          cmake --build build --config Release --target LymanCloseTest --parallel
-      - name: Correr prueba de cierre
+      - name: Compilar VST3 (con el arreglo) y el host de prueba
+        run: cmake --build build --config Release --target BarSpectrumAnalyzer_VST3 LymanHostTest --parallel
+      - name: Compilar VST3 viejo (logo en static, como main)
         shell: pwsh
         run: |
-          $exe = Get-ChildItem -Recurse build -Filter LymanCloseTest.exe | Select-Object -First 1
-          Write-Host "Ejecutable: $($exe.FullName)"
-          $p = Start-Process -FilePath $exe.FullName -NoNewWindow -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
-          if (-not $p.WaitForExit(180000)) { Write-Host "*** No termino en 3 min ***"; Stop-Process -Id $p.Id -Force }
-          Get-Content out.txt; Get-Content err.txt
-          Write-Host "Codigo de salida: $($p.ExitCode)"
-          if ($p.ExitCode -ne 0) { exit 1 }
+          git show b0e068b:Source/UI/Skin.cpp | Set-Content -Encoding utf8 Source/UI/Skin.cpp
+          git show b0e068b:Source/UI/Skin.h   | Set-Content -Encoding utf8 Source/UI/Skin.h
+          cmake -S . -B build-old -A x64 -DLYMAN_COPY_AFTER_BUILD=OFF
+          cmake --build build-old --config Release --target BarSpectrumAnalyzer_VST3 --parallel
+          git checkout -- Source/UI/Skin.cpp Source/UI/Skin.h
+      - name: Probar como DAW
+        shell: pwsh
+        run: |
+          $host_exe = (Get-ChildItem -Recurse build -Filter LymanHostTest.exe | Select-Object -First 1).FullName
+          foreach ($pair in @(@("VIEJO (main)", "build-old"), @("NUEVO (arreglo)", "build"))) {
+            $vst = (Get-ChildItem -Recurse $pair[1] -Directory -Filter "*.vst3" | Where-Object { $_.FullName -like "*Release*VST3*" } | Select-Object -First 1).FullName
+            Write-Host "`n######## $($pair[0]): $vst"
+            $p = Start-Process -FilePath $host_exe -ArgumentList "`"$vst`"" -NoNewWindow -PassThru -RedirectStandardOutput "out.txt" -RedirectStandardError "err.txt"
+            if (-not $p.WaitForExit(240000)) { Write-Host "*** No termino en 4 min ***"; Stop-Process -Id $p.Id -Force }
+            Get-Content out.txt; Get-Content err.txt
+            Write-Host "Codigo de salida $($pair[0]): $($p.ExitCode)"
+          }

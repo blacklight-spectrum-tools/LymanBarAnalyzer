@@ -42,6 +42,12 @@ namespace Skin
                     bezTL, bezTop, bezLeft, logo, logoClean;
         // Rayones y polvo para la piel gastada (se generan la primera vez, siempre iguales)
         juce::Image wear;
+        // Copias reducidas del logo. Viven aqui y NO en una variable static de funcion:
+        // en Windows una imagen static se libera al descargar la DLL (dentro del candado del
+        // cargador de Windows) y eso puede dejar colgado al DAW al quitar Lyman o al cerrarlo.
+        struct LogoCopy { const juce::Image* from = nullptr; juce::Image img; };
+        LogoCopy logoCache[4];
+        int logoNext = 0;
         // Variantes por tema y acabado (se arman la primera vez que se piden)
         juce::Image chassisVar[6], btnUnlitGray, tabUnlitGray;
         juce::Typeface::Ptr grotesk, mono, monoBold;

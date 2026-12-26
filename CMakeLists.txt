@@ -111,5 +111,12 @@ if(LYMAN_CLOSETEST)
         target_compile_options(LymanCloseTest PRIVATE /utf-8)
     endif()
     target_link_libraries(LymanCloseTest PRIVATE LymanSkin juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+
+    # "DAW" de prueba: carga el .vst3 como lo haria un host y lo descarga al final
+    juce_add_console_app(LymanHostTest PRODUCT_NAME "LymanHostTest")
+    target_sources(LymanHostTest PRIVATE harness/hosttest.cpp)
+    target_compile_definitions(LymanHostTest PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    juce_generate_juce_header(LymanHostTest)
+    target_link_libraries(LymanHostTest PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
 endif()
 

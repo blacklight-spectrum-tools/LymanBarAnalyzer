@@ -478,17 +478,15 @@ void drawLogo (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c)
     // Copias reducidas en cache (solo se pinta en el hilo de la interfaz). Guarda varias para
     // que dos ventanas de Lyman de distinto tamano no se pisen; se rehace si cambia el tamano,
     // la escala de pantalla o el logo (normal / limpio)
-    struct Entry { const juce::Image* from = nullptr; juce::Image img; };
-    static Entry cache[4];
-    static int next = 0;
+    auto& R = res();
     const juce::Image* hit = nullptr;
-    for (auto& e : cache)
+    for (auto& e : R.logoCache)
         if (e.from == &L && e.img.getWidth() == pw && e.img.getHeight() == ph)
             hit = &e.img;
     if (hit == nullptr)
     {
-        auto& e = cache[next];
-        next = (next + 1) % 4;
+        auto& e = R.logoCache[R.logoNext];
+        R.logoNext = (R.logoNext + 1) % 4;
         e.from = &L;
         e.img = (pw < L.getWidth()) ? downscaleSmooth (L, pw, ph) : L.rescaled (pw, ph, juce::Graphics::highResamplingQuality);
         hit = &e.img;
