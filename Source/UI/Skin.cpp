@@ -136,6 +136,9 @@ void drawChassis (juce::Graphics& g, int windowW, int windowH, juce::Point<int> 
         R.cacheVariant = variantNow();
         drawNine (cg, chassisImage(), { 0.0f, 0.0f, (float) windowW, (float) windowH },
                   chassisCorner, chassisCorner, chassisCorner, chassisCorner, k / srcPerPx);
+        // Piel gastada: el desgaste tambien en la placa de adentro, no solo en el contorno
+        juce::Path plate; plate.addRectangle (0.0f, 0.0f, (float) windowW, (float) windowH);
+        drawWear (cg, plate, {}, k, 0.85f);
         R.cacheW = windowW; R.cacheH = windowH; R.cacheScale = phys;
     }
 
@@ -176,6 +179,66 @@ void drawAcrylic (juce::Graphics& g, juce::Rectangle<float> body, bool lit, bool
     }
 }
 
+namespace
+{
+    // Textura de desgaste: rayones finos casi horizontales (como el chasis), algunos golpes
+    // cortos en otros angulos, polvo y raspones. Semilla fija: siempre sale igual. Se repite sin costura.
+    juce::Image makeWear()
+    {
+        constexpr int N = 512;
+        juce::Image t (juce::Image::ARGB, N, N, true);
+        juce::Graphics g (t);
+        juce::Random r (1742);
+        auto line = [&] (float x, float y, float len, float ang, float a, float w)
+        {
+            g.setColour (juce::Colours::white.withAlpha (a));
+            const float dx = len * std::cos (ang), dy = len * std::sin (ang);
+            for (int ox = -1; ox <= 1; ++ox)
+                for (int oy = -1; oy <= 1; ++oy)
+                    g.drawLine (x + ox * N, y + oy * N, x + dx + ox * N, y + dy + oy * N, w);
+        };
+        auto dot = [&] (float x, float y, float rad, float a)
+        {
+            g.setColour (juce::Colours::white.withAlpha (a));
+            for (int ox = -1; ox <= 1; ++ox)
+                for (int oy = -1; oy <= 1; ++oy)
+                    g.fillEllipse (x - rad + ox * N, y - rad + oy * N, rad * 2.0f, rad * 2.0f);
+        };
+        for (int i = 0; i < 90; ++i)    // rayones largos y tenues
+            line (r.nextFloat() * N, r.nextFloat() * N, 20.0f + r.nextFloat() * 100.0f, (r.nextFloat() - 0.5f) * 0.24f,
+                  0.10f + r.nextFloat() * 0.18f, 0.6f + r.nextFloat() * 0.4f);
+        for (int i = 0; i < 25; ++i)    // golpes cortos
+            line (r.nextFloat() * N, r.nextFloat() * N, 6.0f + r.nextFloat() * 19.0f, r.nextFloat() * juce::MathConstants<float>::pi,
+                  0.28f + r.nextFloat() * 0.25f, 0.7f + r.nextFloat() * 0.5f);
+        for (int i = 0; i < 300; ++i)   // polvo
+            dot (r.nextFloat() * N, r.nextFloat() * N, 0.3f + r.nextFloat() * 0.7f, 0.12f + r.nextFloat() * 0.3f);
+        for (int s = 0; s < 6; ++s)     // raspones: grupos de rayitas en un punto
+        {
+            const float cx = r.nextFloat() * N, cy = r.nextFloat() * N, ang = r.nextFloat() * juce::MathConstants<float>::pi;
+            for (int i = 0; i < 15; ++i)
+                line (cx + (r.nextFloat() - 0.5f) * 22.0f, cy + (r.nextFloat() - 0.5f) * 10.0f, 4.0f + r.nextFloat() * 10.0f,
+                      ang + (r.nextFloat() - 0.5f) * 0.3f, 0.16f + r.nextFloat() * 0.2f, 0.6f);
+        }
+        return t;
+    }
+}
+
+void drawWear (juce::Graphics& g, const juce::Path& area, juce::Rectangle<float> bounds, float k, float strength)
+{
+    if (Palette::cleanMetal() || strength <= 0.0f) return;
+    auto& R = res();
+    if (! R.wear.isValid()) R.wear = makeWear();
+    // Escala con la ventana; cada pieza toma otra parte de la textura (segun su posicion)
+    const float s = juce::jmax (0.5f, 0.8f * k);
+    juce::FillType ft (R.wear, juce::AffineTransform::scale (s).translated (bounds.getX() * 0.37f + bounds.getY() * 1.7f,
+                                                                           bounds.getY() * 0.61f + bounds.getX() * 0.23f));
+    ft.setOpacity (juce::jlimit (0.0f, 1.0f, strength));
+    juce::Graphics::ScopedSaveState ss (g);
+    g.setFillType (ft);
+    g.fillPath (area);
+}
+
+//==============================================================================
 void drawTray (juce::Graphics& g, juce::Rectangle<float> r, float k)
 {
     const float rad = 24.0f / srcPerPx * k;
@@ -193,6 +256,13 @@ void drawTray (juce::Graphics& g, juce::Rectangle<float> r, float k)
     g.fillRect (r.withHeight (6.0f * k));
     g.setColour (juce::Colour (0x8C463E56));
     g.fillRect (r.withTop (r.getBottom() - juce::jmax (1.0f, 0.7f * k)).reduced (rad * 0.8f, 0.0f));
+
+    // Piel gastada: rayones suaves en la bandeja y mas marcados en el borde (los botones van encima)
+    drawWear (g, clip, r, k, 0.7f);
+    juce::Path rim; rim.addRoundedRectangle (r, rad);
+    rim.setUsingNonZeroWinding (false);
+    rim.addRoundedRectangle (r.reduced (2.5f * k), juce::jmax (0.0f, rad - 2.5f * k));
+    drawWear (g, rim, r.translated (37.0f, 11.0f), k, 1.0f);
 }
 
 //==============================================================================
@@ -236,6 +306,9 @@ juce::Rectangle<float> drawBezel (juce::Graphics& g, juce::Rectangle<float> r, f
     g.fillRect (r.withTop (y1 - c));
     g.setColour (juce::Colours::black.withAlpha (0.08f));
     g.fillRect (r.withLeft (x1 - c).withTrimmedBottom (c));
+
+    // Piel gastada: solo en el cromo (el vidrio se pinta encima y queda limpio para leer)
+    drawWear (g, outer, r, k, 0.8f);
 
     // Vidrio
     auto gl = r.reduced (ring);

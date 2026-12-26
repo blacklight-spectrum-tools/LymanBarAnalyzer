@@ -535,13 +535,13 @@ std::vector<MasterView::CheckRow> MasterView::buildChecks() const
         if (hasI && master)
         {
             const float diff = -14.0f - I;     // Spotify / YouTube
-            if (diff < -0.05f)
+            if (diff < -0.5f)
             {
                 r.verdict = "Turned down " + juce::String (-diff, 1) + " dB on streaming";
                 r.colour  = diff < -4.0f ? Palette::warn : Palette::ok;
             }
-            else if (diff <= 0.05f) { r.verdict = "On the streaming target"; r.colour = Palette::ok; }
-            else                    { r.verdict = "Quieter than -14: YouTube won't raise it"; r.colour = Palette::ok; }
+            else if (diff <= 0.5f) { r.verdict = "On the streaming target"; r.colour = Palette::ok; }
+            else                   { r.verdict = "YouTube won't raise it (-14)"; r.colour = Palette::ok; }
         }
         else if (hasI)
         {

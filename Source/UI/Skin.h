@@ -40,6 +40,8 @@ namespace Skin
 
         juce::Image chassis, chassisClean, btnLit, btnUnlit, tabLit, tabUnlit, display, thumb,
                     bezTL, bezTop, bezLeft, logo, logoClean;
+        // Rayones y polvo para la piel gastada (se generan la primera vez, siempre iguales)
+        juce::Image wear;
         // Variantes por tema y acabado (se arman la primera vez que se piden)
         juce::Image chassisVar[6], btnUnlitGray, tabUnlitGray;
         juce::Typeface::Ptr grotesk, mono, monoBold;
@@ -56,6 +58,10 @@ namespace Skin
 
     /** Chasis del tema y acabado actuales (Blacklight / Graphite / Dim, gastado o limpio). */
     const juce::Image& chassisImage();
+
+    /** Desgaste (rayones, polvo) dentro de un area. No hace nada con "Clean metal".
+        Va en bandejas y en el cromo de las viseras, nunca encima de lo que se lee. */
+    void drawWear (juce::Graphics&, const juce::Path& area, juce::Rectangle<float> bounds, float k, float strength);
 
     /** Escala del skin para un componente (segun el tamano de la ventana). */
     float scaleOf (const juce::Component& c);

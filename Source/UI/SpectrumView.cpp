@@ -2588,7 +2588,7 @@ void SpectrumView::updatePlanckLink()
         if (! linkBus->read (i, s, now)) continue;
         if (s.product != kPlanck || (s.flags & hasCurve) == 0 || (s.flags & bypassed) != 0) continue;
         const auto age = now - s.lastEditMs;
-        if (s.lastEditMs <= 0 || age < -500 || age > 2000) continue;
+        if (s.lastEditMs <= 0 || age < -500 || age > 4000) continue;
         const bool same = myTrack.isNotEmpty() && s.trackName() == myTrack;
         // El del mismo canal gana; despues, el que se movio mas reciente
         if (! found || (same && ! bestSame) || (same == bestSame && age < bestAge))
@@ -2598,8 +2598,8 @@ void SpectrumView::updatePlanckLink()
     }
     if (! found) return;
 
-    // Lleno mientras se mueve y 1 s despues; luego se desvanece en 1 s
-    planckAlpha = bestAge <= 1000 ? 1.0f : juce::jlimit (0.0f, 1.0f, 1.0f - (float) (bestAge - 1000) / 1000.0f);
+    // Lleno mientras se mueve y 3 s despues; luego se desvanece en 1 s (4 s en total, pedido de Ivan)
+    planckAlpha = bestAge <= 3000 ? 1.0f : juce::jlimit (0.0f, 1.0f, 1.0f - (float) (bestAge - 3000) / 1000.0f);
     planckSameTrack = bestSame;
     planckTrack = best.trackName();
     std::copy (std::begin (best.curveDb), std::end (best.curveDb), planckCurve.begin());
