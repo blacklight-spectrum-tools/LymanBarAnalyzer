@@ -16,6 +16,8 @@ namespace
     constexpr float chassisCorner = 150.0f;                                // marco del chasis
 }
 
+namespace { juce::Image makeWear (int W, int H, float sz, float many, juce::int64 seed); }
+
 Resources::Resources()
 {
     chassis  = img (BinaryData::chassis_jpg, BinaryData::chassis_jpgSize);
@@ -137,8 +139,14 @@ void drawChassis (juce::Graphics& g, int windowW, int windowH, juce::Point<int> 
         drawNine (cg, chassisImage(), { 0.0f, 0.0f, (float) windowW, (float) windowH },
                   chassisCorner, chassisCorner, chassisCorner, chassisCorner, k / srcPerPx);
         // Piel gastada: el desgaste tambien en la placa de adentro, no solo en el contorno
-        juce::Path plate; plate.addRectangle (0.0f, 0.0f, (float) windowW, (float) windowH);
-        drawWear (cg, plate, {}, k, 0.85f);
+        // (una sola textura grande estirada a la ventana: sin repetirse como copia y pega)
+        if (! Palette::cleanMetal())
+        {
+            if (! R.wearPlate.isValid()) R.wearPlate = makeWear (1536, 1008, 1.45f, 2.8f, 9071);
+            cg.setOpacity (0.85f);
+            cg.drawImage (R.wearPlate, { 0.0f, 0.0f, (float) windowW, (float) windowH }, juce::RectanglePlacement::stretchToFit);
+            cg.setOpacity (1.0f);
+        }
         R.cacheW = windowW; R.cacheH = windowH; R.cacheScale = phys;
     }
 
@@ -183,42 +191,41 @@ namespace
 {
     // Textura de desgaste: rayones finos casi horizontales (como el chasis), algunos golpes
     // cortos en otros angulos, polvo y raspones. Semilla fija: siempre sale igual. Se repite sin costura.
-    juce::Image makeWear()
+    // W x H: tamano de la textura. sz: grosor y largo de las rayas. many: cuantas (por area).
+    juce::Image makeWear (int W, int H, float sz, float many, juce::int64 seed)
     {
-        constexpr int N = 512;
-        juce::Image t (juce::Image::ARGB, N, N, true);
+        juce::Image t (juce::Image::ARGB, W, H, true);
         juce::Graphics g (t);
-        juce::Random r (1742);
+        juce::Random r (seed);
         auto line = [&] (float x, float y, float len, float ang, float a, float w)
         {
             g.setColour (juce::Colours::white.withAlpha (a));
-            const float dx = len * std::cos (ang), dy = len * std::sin (ang);
+            const float dx = len * sz * std::cos (ang), dy = len * sz * std::sin (ang);
             for (int ox = -1; ox <= 1; ++ox)
                 for (int oy = -1; oy <= 1; ++oy)
-                    g.drawLine (x + ox * N, y + oy * N, x + dx + ox * N, y + dy + oy * N, w);
+                    g.drawLine (x + ox * W, y + oy * H, x + dx + ox * W, y + dy + oy * H, w * sz);
         };
         auto dot = [&] (float x, float y, float rad, float a)
         {
             g.setColour (juce::Colours::white.withAlpha (a));
+            rad *= sz;
             for (int ox = -1; ox <= 1; ++ox)
                 for (int oy = -1; oy <= 1; ++oy)
-                    g.fillEllipse (x - rad + ox * N, y - rad + oy * N, rad * 2.0f, rad * 2.0f);
+                    g.fillEllipse (x - rad + ox * W, y - rad + oy * H, rad * 2.0f, rad * 2.0f);
         };
-        for (int i = 0; i < 90; ++i)    // rayones largos y tenues
-            line (r.nextFloat() * N, r.nextFloat() * N, 20.0f + r.nextFloat() * 100.0f, (r.nextFloat() - 0.5f) * 0.24f,
-                  0.10f + r.nextFloat() * 0.18f, 0.6f + r.nextFloat() * 0.4f);
-        for (int i = 0; i < 25; ++i)    // golpes cortos
-            line (r.nextFloat() * N, r.nextFloat() * N, 6.0f + r.nextFloat() * 19.0f, r.nextFloat() * juce::MathConstants<float>::pi,
-                  0.28f + r.nextFloat() * 0.25f, 0.7f + r.nextFloat() * 0.5f);
-        for (int i = 0; i < 300; ++i)   // polvo
-            dot (r.nextFloat() * N, r.nextFloat() * N, 0.3f + r.nextFloat() * 0.7f, 0.12f + r.nextFloat() * 0.3f);
-        for (int s = 0; s < 6; ++s)     // raspones: grupos de rayitas en un punto
-        {
-            const float cx = r.nextFloat() * N, cy = r.nextFloat() * N, ang = r.nextFloat() * juce::MathConstants<float>::pi;
-            for (int i = 0; i < 15; ++i)
-                line (cx + (r.nextFloat() - 0.5f) * 22.0f, cy + (r.nextFloat() - 0.5f) * 10.0f, 4.0f + r.nextFloat() * 10.0f,
-                      ang + (r.nextFloat() - 0.5f) * 0.3f, 0.16f + r.nextFloat() * 0.2f, 0.6f);
-        }
+        auto n = [&] (int base) { return juce::roundToInt ((float) base * many); };
+        // Desgaste de uso, no decoracion (Ivan, 26 dic: "son muchos y parece a proposito"):
+        // casi todo son rayitas finas y tenues en la direccion del cepillado (horizontal),
+        // polvo muy leve y unos pocos roces cortos, mas hacia las orillas que al centro.
+        auto edgeY = [&] { const float u = r.nextFloat(); return (r.nextFloat() < 0.5f ? u * u : 1.0f - u * u) * (float) H; };
+        for (int i = 0; i < n (70); ++i)    // rayitas de cepillado, largas y muy tenues
+            line (r.nextFloat() * W, r.nextFloat() * H, 30.0f + r.nextFloat() * 160.0f, (r.nextFloat() - 0.5f) * 0.05f,
+                  0.03f + r.nextFloat() * 0.06f, 0.5f + r.nextFloat() * 0.3f);
+        for (int i = 0; i < n (12); ++i)    // roces cortos, casi horizontales, cerca de las orillas
+            line (r.nextFloat() * W, edgeY(), 5.0f + r.nextFloat() * 14.0f, (r.nextFloat() - 0.5f) * 0.4f,
+                  0.08f + r.nextFloat() * 0.10f, 0.6f);
+        for (int i = 0; i < n (90); ++i)    // polvo leve
+            dot (r.nextFloat() * W, r.nextFloat() * H, 0.3f + r.nextFloat() * 0.5f, 0.05f + r.nextFloat() * 0.12f);
         return t;
     }
 }
@@ -227,7 +234,7 @@ void drawWear (juce::Graphics& g, const juce::Path& area, juce::Rectangle<float>
 {
     if (Palette::cleanMetal() || strength <= 0.0f) return;
     auto& R = res();
-    if (! R.wear.isValid()) R.wear = makeWear();
+    if (! R.wear.isValid()) R.wear = makeWear (512, 512, 1.0f, 1.0f, 1742);
     // Escala con la ventana; cada pieza toma otra parte de la textura (segun su posicion)
     const float s = juce::jmax (0.5f, 0.8f * k);
     juce::FillType ft (R.wear, juce::AffineTransform::scale (s).translated (bounds.getX() * 0.37f + bounds.getY() * 1.7f,

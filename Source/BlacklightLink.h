@@ -241,7 +241,14 @@ private:
                 auto hb = s->heartbeatMs.load();
                 got = (now - hb > kStaleMs) && s->heartbeatMs.compare_exchange_strong (hb, now);
             }
-            if (got) { s->heartbeatMs.store (now); index = i; }
+            if (got)
+            {
+                // Si el dueno anterior murio a media escritura (DAW cerrado a la fuerza), el contador
+                // quedo impar y nadie podria leer esta ranura: se deja par otra vez
+                auto q = s->seq.load();
+                if (q & 1u) s->seq.store (q + 1);
+                s->heartbeatMs.store (now); index = i;
+            }
         }
     }
 
@@ -251,7 +258,7 @@ private:
         auto* s = bus->slot (index);
         if (s == nullptr) return;
         pending.product = productCode; pending.instance = instanceId;
-        const auto q = s->seq.load (std::memory_order_relaxed);
+        const auto q = s->seq.load (std::memory_order_relaxed) & ~1u;     // siempre desde un valor par
         s->seq.store (q + 1, std::memory_order_relaxed);          // impar: escribiendo
         std::atomic_thread_fence (std::memory_order_release);
         std::memcpy (&s->data, &pending, sizeof (Snapshot));

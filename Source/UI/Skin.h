@@ -41,7 +41,7 @@ namespace Skin
         juce::Image chassis, chassisClean, btnLit, btnUnlit, tabLit, tabUnlit, display, thumb,
                     bezTL, bezTop, bezLeft, logo, logoClean;
         // Rayones y polvo para la piel gastada (se generan la primera vez, siempre iguales)
-        juce::Image wear;
+        juce::Image wear, wearPlate;
         // Copias reducidas del logo. Viven aqui y NO en una variable static de funcion:
         // en Windows una imagen static se libera al descargar la DLL (dentro del candado del
         // cargador de Windows) y eso puede dejar colgado al DAW al quitar Lyman o al cerrarlo.
