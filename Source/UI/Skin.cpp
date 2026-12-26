@@ -448,8 +448,10 @@ namespace
     // ("SPECTRUM TOOLS") salen cortadas (apunte de Ivan, 11 dic).
     juce::Image downscaleSmooth (const juce::Image& src, int w, int h)
     {
+        // Nunca menos de 1x1: con 0 el ciclo no terminaba (la imagen llegaba a 0x0 y 0/2 >= 0 siempre)
+        w = juce::jmax (1, w); h = juce::jmax (1, h);
         juce::Image cur = src;
-        while (cur.getWidth() / 2 >= w && cur.getHeight() / 2 >= h)
+        while (cur.isValid() && cur.getWidth() / 2 >= w && cur.getHeight() / 2 >= h)
             cur = cur.rescaled (cur.getWidth() / 2, cur.getHeight() / 2, juce::Graphics::highResamplingQuality);
         if (cur.getWidth() != w || cur.getHeight() != h)
             cur = cur.rescaled (w, h, juce::Graphics::highResamplingQuality);
@@ -476,17 +478,15 @@ void drawLogo (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c)
     // Copias reducidas en cache (solo se pinta en el hilo de la interfaz). Guarda varias para
     // que dos ventanas de Lyman de distinto tamano no se pisen; se rehace si cambia el tamano,
     // la escala de pantalla o el logo (normal / limpio)
-    struct Entry { const juce::Image* from = nullptr; juce::Image img; };
-    static Entry cache[4];
-    static int next = 0;
+    auto& R = res();
     const juce::Image* hit = nullptr;
-    for (auto& e : cache)
+    for (auto& e : R.logoCache)
         if (e.from == &L && e.img.getWidth() == pw && e.img.getHeight() == ph)
             hit = &e.img;
     if (hit == nullptr)
     {
-        auto& e = cache[next];
-        next = (next + 1) % 4;
+        auto& e = R.logoCache[R.logoNext];
+        R.logoNext = (R.logoNext + 1) % 4;
         e.from = &L;
         e.img = (pw < L.getWidth()) ? downscaleSmooth (L, pw, ph) : L.rescaled (pw, ph, juce::Graphics::highResamplingQuality);
         hit = &e.img;
