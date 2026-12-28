@@ -181,6 +181,7 @@ private:
         std::vector<float> data;
     };
 
+    juce::SpinLock prepareLock;          // prepareToPlay contra processBlock
     juce::CriticalSection trackLock;
     juce::String trackName;
 

@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.15)
 project(BarSpectrumAnalyzer VERSION 1.8.0)
 
+# Windows: las librerias de C++ de Microsoft van DENTRO del plugin (runtime estatico).
+# Si no, el plugin usa la MSVCP140.dll que ya cargo el programa anfitrion, y algunos traen
+# una muy vieja (Premiere Pro 2024: 14.23, de 2019). Con ella, std::mutex compilado con
+# Visual Studio 2022 17.10+ truena al insertar el plugin. Va antes de crear cualquier target.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 # --------------------------------------------------------------------------
 # JUCE viene como submodulo de git en ./JUCE
 #   git clone --recurse-submodules ...   (o: git submodule update --init)

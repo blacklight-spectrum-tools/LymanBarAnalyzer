@@ -175,6 +175,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout BarSpectrumAnalyzerAudioProc
 
 void BarSpectrumAnalyzerAudioProcessor::prepareToPlay (double sampleRate, int)
 {
+    // Algunos programas (editores de video) reconfiguran mientras otro hilo aun procesa:
+    // el analisis no puede leer los buffers mientras cambian de tamano.
+    const juce::SpinLock::ScopedLockType sl (prepareLock);
     setupAnalysis (sampleRate);
     phaseAnalyzer.prepare (sampleRate);
     stereoAnalyzer.prepare (sampleRate);
@@ -524,6 +527,11 @@ void BarSpectrumAnalyzerAudioProcessor::processBlock (juce::AudioBuffer<float>& 
     const int numSamples = buffer.getNumSamples();
 
     if (numCh == 0)
+        return;
+
+    // Si justo se esta reconfigurando, este bloque pasa intacto y sin medir (nunca espera)
+    const juce::SpinLock::ScopedTryLockType ready (prepareLock);
+    if (! ready.isLocked())
         return;
 
     // Standalone (1.7): un microfono mono suele entrar solo por un canal y el
