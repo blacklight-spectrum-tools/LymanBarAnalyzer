@@ -59,6 +59,10 @@ También hay un `-Mac-manual.zip` para copiar los archivos tú.
 
 ![Pestaña Master en el master: sonoridad integrada, True Peak, PLR y qué hace cada plataforma de streaming con tu nivel](docs/images/master.png)
 
+**Nuevo en la 1.8**
+
+![Quick check: siete lecturas en una lista con su luz; pasa el mouse por un renglón y te dice qué mide y dónde revisar](docs/images/quick-check.png)
+
 **Nuevo en la 1.7**
 
 ![Aviso de choque: con Ghost prendido, una franja rayada magenta marca las bandas donde los dos canales suenan fuerte al mismo tiempo](docs/images/clash.png)
@@ -205,6 +209,10 @@ Tools? Todavía no: usa AAX.
   Avisa cuando está sobrecomprimido.
 - Qué harían Spotify, YouTube, Apple Music, Amazon / TIDAL y Deezer con tu
   nivel.
+- **Quick check:** todo lo que Lyman midió en una lista (True Peak,
+  sonoridad, PLR, LRA, graves en mono, fase y balance), con las mismas luces
+  de cada medidor. Pasa el mouse por un renglón para ver qué mide y dónde
+  revisar; graves, fase y balance te llevan a la pestaña Phase. Viene apagado.
 - **Sabe dónde está:** el DAW manda el nombre de la pista (FL Studio lo
   hace). En el master ves la tabla de streaming; en un canal o bus la
   pestaña se llama **Loudness** y muestra lo que sirve ahí (comparar LUFS
@@ -261,6 +269,14 @@ de configuración la deja flotando encima de otras apps.
 
 Todo lo de esta lista es para la versión **gratuita**. Sin fechas: cada
 versión sale cuando está probada en mezclas reales.
+
+**1.8 — publicada**
+
+- [x] Quick check en la pestaña Master: el último vistazo antes de exportar
+- [x] Listo para el Blacklight Link con Planck, nuestro ecualizador de
+      válvulas gratis (llega en enero de 2027)
+- [x] Windows: el DAW ya no se congela al quitar Lyman, y Lyman abre en
+      Premiere Pro
 
 **1.7 — publicada**
 

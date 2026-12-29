@@ -58,6 +58,10 @@ Prefer to copy it yourself? Each release also has a `.zip` with the
 
 ![Master tab on the master: integrated loudness, True Peak, PLR and what each streaming platform does with your level](docs/images/master.png)
 
+**New in 1.8**
+
+![Quick check: seven readings in one list with their lights; hover a row to see what it measures and where to look](docs/images/quick-check.png)
+
 **New in 1.7**
 
 ![Clash warning: with Ghost on, a magenta hatched strip marks the bands where both channels are loud at the same time](docs/images/clash.png)
@@ -198,6 +202,10 @@ AAX.
   the master is over-compressed.
 - What Spotify, YouTube, Apple Music, Amazon / TIDAL and Deezer would do
   with your level.
+- **Quick check:** everything Lyman measured in one list (True Peak,
+  loudness, PLR, LRA, low end in mono, phase and balance), with the same
+  lights as each meter. Hover a row to see what it measures and where to
+  look; low end, phase and balance take you to the Phase tab. Off by default.
 - **Knows where it is:** the DAW sends the track name (FL Studio does). On
   the master you get the streaming table; on a channel or bus the tab is
   called **Loudness** and shows what helps there instead (compare LUFS
@@ -252,6 +260,14 @@ over other apps.
 
 Everything below is planned for the **free** version. No dates: each release
 ships when it is tested in real mixes.
+
+**1.8 — released**
+
+- [x] Quick check in the Master tab: a last look before you export
+- [x] Ready for Blacklight Link with Planck, our free tube EQ (coming in
+      January 2027)
+- [x] Windows: the DAW no longer freezes when you remove Lyman, and Lyman
+      opens in Premiere Pro
 
 **1.7 — released**
 
